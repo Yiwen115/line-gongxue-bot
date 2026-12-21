@@ -1586,3 +1586,63 @@ def handle(text,group=False):
  lines=[x.strip() for x in text_out.splitlines() if x.strip()]
  limit=14 if any(w in clean+text_out for w in ('大數據','裝備','陣容','查資料')) else 10
  return ('\n'.join(lines[:limit]).strip(),buttons)
+
+# 全面清掉表情、顏文字、裝飾符號
+def _clean_symbols(s):
+ s=str(s or '')
+ s=re.sub(r'\([^)]*[´`･ωᵕ˘◡‿≧≦Д∀・∀・^_^][^)]*\)','',s)
+ s=re.sub(r'(?i)\b(?:orz|xd|uwu|owo|qaq|t_t|\^_\^|>:<|:-?\)|:-?\(|;-?\))\b','',s)
+ s=re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D♡♥✧✿⋆｡°✩˖⁺‧₊˚･ﾟ]','',s)
+ s=re.sub(r'[~～]{2,}','',s)
+ s=re.sub(r'([！!？?]){2,}','',s)
+ lines=[]
+ for line in s.splitlines():
+  line=line.strip(' \t-•')
+  if line:lines.append(line)
+  elif lines and lines[-1]!='':lines.append('')
+ return '\n'.join(lines).strip()
+WELCOME='我在\n\n我是共學小幫手\n陪你們分工、統整、潤詞、記帳、陪跑\n把我邀進群組也能用，潤詞記得私訊我\n\n認識 ADHD\n注意力切換、起步困難、思緒跳躍時\n我會先問你：怎麼做對你比較有幫助\n不貼標籤，也不是診斷或治療\n\n打使用說明看指令\n想使用我們的連結可以在這裡\n'
+_prev_push_clean=_push_msg
+def _push_msg(to,payload):
+ if isinstance(payload,tuple):payload=(_clean_symbols(payload[0]),payload[1])
+ else:payload=_clean_symbols(payload)
+ return _prev_push_clean(to,payload)
+_prev_send_clean=_send_result
+def _send_result(tok,to,out):
+ if isinstance(out,tuple):out=(_clean_symbols(out[0]),out[1])
+ elif out:out=_clean_symbols(out)
+ return _prev_send_clean(tok,to,out)
+_prev_handle_clean=handle
+def handle(text,group=False):
+ out=_prev_handle_clean(text,group)
+ if isinstance(out,tuple):return (_clean_symbols(out[0]),out[1])
+ return _clean_symbols(out) if out else out
+WELCOME='♡ 我在\n\n'+WELCOME.split('\n\n',1)[-1]+'\nhttps://yiwen115.github.io/ai-study-team/'
+# 符號適當少量：標題點綴，內文乾淨
+def _clean_symbols(s):
+ key=CURRENT.get('key','private')
+ try:_sync_state(key)
+ except Exception:pass
+ rigorous=GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous'
+ casual=GROUP_MODES.get(key,'discuss')=='chat' and not rigorous
+ headings=('結論','證據','注意','裝備分配','共識','意見','待決','下一步','先確認題目','討論統整','大概目錄','分工','統整','認識','使用說明','核心流程','六格選單','自然說就可以','網站','我在')
+ out=[];emoji_used=0
+ for raw in str(s or '').splitlines():
+  line=raw.strip()
+  if not line:
+   if out and out[-1]!='':out.append('')
+   continue
+  is_heading=any(line.lstrip('♡✧⋆✿ ').startswith(h) for h in headings) and len(line)<=24
+  line=re.sub(r'\([^)]*[´`･ωᵕ˘◡‿≧≦Д∀・∀・^_^][^)]*\)','',line)
+  line=re.sub(r'(?i)\b(?:orz|xd|uwu|owo|qaq|t_t|\^_\^|>:<|:-?\)|:-?\(|;-?\))\b','',line)
+  if is_heading:
+   symbols=re.findall(r'[♡✧⋆✿]',line);text=re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D♡♥✧✿⋆｡°✩˖⁺‧₊˚･ﾟ]','',line).strip(' -•')
+   line=((symbols[0]+' ') if symbols else '')+text
+  else:
+   emojis=re.findall(r'[\U0001F000-\U0001FAFF]',line)
+   line=re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D♡♥✧✿⋆｡°✩˖⁺‧₊˚･ﾟ]','',line).strip(' -•')
+   if casual and emojis and emoji_used==0 and line:
+    line=line+' '+emojis[0];emoji_used+=1
+  line=re.sub(r'[~～]{2,}','',line);line=re.sub(r'([！!？?]){2,}','',line)
+  if line:out.append(line)
+ return '\n'.join(out).strip()
