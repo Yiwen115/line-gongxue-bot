@@ -210,3 +210,47 @@ def handle(text,group=False):
    b=t[len(cmd):].strip(' :：');out=ai(prompt+b);return out or fb
  if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat2(t,group)
  return _prev2_handle(text,group)
+
+# 符號標題分段格式
+def _clean2(s):
+ s=re.sub(r'\([^)]*[´`･ωᵕ˘◡‿≧≦][^)]*\)','',s or '')
+ s=re.sub(r'[\U0001F000-\U0001FAFF🤍]','',s)
+ s=re.sub(r'\n{3,}','\n\n',s)
+ return s.strip()
+_prev_ai2=ai
+def ai(prompt):return _clean2(_prev_ai2(prompt))
+def _sentence(s):return re.sub(r'[♡♥✧✿⋆｡°✩˖⁺‧₊˚]','',s or '').strip()
+_prev4_handle=handle
+def _chat3(b,group):
+ mode=MODES['group' if group else 'private']
+ if mode=='雜七雜八':
+  out=ai('你是共學小幫手 現在是雜七雜八模式 可以閒聊 接住原意 不反轉主客 不編造沒說的事 不加顏文字或表情 標題可用少量韓系符號 分段空行 不要句號 格式 ♡ 雜七雜八模式 空行 內容 內容 '+b)
+  return (out or '♡ 雜七雜八模式\n\n我有在聽，繼續說'),[('討論模式','討論模式'),('雜七雜八模式','雜七雜八模式')]
+ out=ai('你是共學小幫手 聊天只負責參與小組討論 提出意見 統整共識與待確認 不閒聊 不編造事實 不反轉主客 不確定就問一句釐清 不加顏文字或表情 標題加少量韓系符號 分段空行 不要全部打在一起 不要句號 格式 ♡ 我的看法 空行 內容 空行 ✧ 統整 空行 內容 空行 ⋆ 下一步 空行 內容 討論內容 '+b)
+ return (out or '♡ 我的看法\n\n先抓一個方向試試\n\n✧ 統整\n\n'+b+'\n\n⋆ 下一步\n\n大家補一句同意或不同意'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+def handle(text,group=False):
+ t=text.strip();key='group' if group else 'private'
+ if t in FORMATS:return '♡ '+t+'格式\n\n'+FORMATS[t]
+ if t in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式'):
+  MODES[key]='雜七雜八';return '♡ 雜七雜八模式開啟\n\n現在聊天可以閒聊\n\n✧ 切回討論\n\n打 討論模式',[('討論模式','討論模式')]
+ if t in ('討論模式','回到討論模式','關閉雜七雜八模式'):
+  MODES[key]='討論';return '♡ 討論模式\n\n聊天會參與討論、提出意見、統整共識\n\n✧ 提醒\n\n不聊雜七雜八',[('雜七雜八模式','雜七雜八模式')]
+ for ver in ('溫和','堅定','正式'):
+  if t.startswith('潤詞'+ver+' '):
+   b=t[len('潤詞'+ver):].strip()
+   out=ai('把原句改成'+ver+'版 只輸出完整一句 不要標題 引號 說明 顏文字 符號 表情 句子本身不加任何符號 保留原意與說話者立場 不反轉主客 不新增意思 例 你到底好了沒 是問對方進度 不是叫對方等 原句 '+b)
+   return _sentence(out.splitlines()[0].strip('「」\"')) if out else '想確認一下，'+b
+ if t.startswith(('潤詞 ','潤詞：','潤詞:')):
+  b=t[2:].strip(' :：')
+  out=ai('幫忙潤詞 保留原意與說話者立場 不反轉主客 不新增意思 例 你到底好了沒 是問對方進度 不是叫對方等 溫和 堅定 正式各一句 標題加少量韓系符號並分段空行 潤好的句子本身不加符號 顏文字 表情 格式 ♡ 溫和 空行 句子 空行 ✧ 堅定 空行 句子 空行 ⋆ 正式 空行 句子 原句 '+b)
+  if not out:out='♡ 溫和\n\n想確認一下，'+b+'\n\n✧ 堅定\n\n請直接告訴我，'+b+'\n\n⋆ 正式\n\n想確認一下，'+b+'，謝謝'
+  return out+'\n\n✿ 選版本\n\n點下方按鈕，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
+ if t=='聊天':return '♡ 聊天格式\n\n聊天＋空格＋討論內容\n\n✧ 範例\n\n聊天 我們要選哪個主題',[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if t.startswith(('聊天 ','聊天：','聊天:')):return _chat3(t[2:].strip(' :：'),group)
+ for cmd,prompt,fb in [('分工','依已提供任務與組員資訊建議分工 不編造人名 任務 期限 資訊不足先問缺什麼 不加顏文字或表情 標題加少量韓系符號 分段空行 不要句號 格式 ♡ 分工建議 空行 內容 空行 ✧ 今日清單 空行 內容 內容 ','♡ 分工建議\n\n先依擅長分配，找資料、整理、簡報、報告各一人\n\n✧ 今日清單\n\n每人先交一個小進度'),('統整','只整理已提供內容 不新增事實 不反轉主客 沒提供的寫未提供 不加顏文字或表情 標題加少量韓系符號 分段空行 不要句號 格式 ♡ 任務 空行 內容 空行 ✧ 期限 空行 內容 空行 ✿ 情緒 空行 內容 空行 ⋆ 下一步 空行 內容 內容 ','♡ 任務\n\n'+t[2:].strip()+'\n\n✧ 期限\n\n未提供\n\n✿ 情緒\n\n未提供\n\n⋆ 下一步\n\n先做十五分鐘小步'),('拆解','只拆解已提供任務 不新增不相關事項 不加顏文字或表情 標題加少量韓系符號 分段空行 不要句號 每步五到十五分鐘 格式 ♡ 拆解 空行 第一步 空行 第二步 空行 第三步 內容 ','♡ 拆解\n\n第一步 先打開資料\n\n第二步 寫下三個重點\n\n第三步 做十五分鐘')]:
+  if t.startswith((cmd+' ',cmd+'：',cmd+':')):
+   b=t[len(cmd):].strip(' :：');out=ai(prompt+b);return out or fb
+ if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat3(t,group)
+ return _prev4_handle(text,group)
+
+def ai(prompt):return _clean2(_prev_ai(prompt))
