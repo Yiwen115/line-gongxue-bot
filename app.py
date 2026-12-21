@@ -1074,3 +1074,60 @@ def handle(text,group=False):
   return '♡ 我在\n\n現在是'+mode+' ✿'
  return _prev_persist_handle(text,group)
 CMD_EXACT.update({'你還在嗎','還在嗎','在嗎','你在嗎','確認目錄','目錄確認','讀連結','整理連結'})
+
+# 搜尋網站資訊，多來源整理附連結
+from urllib.parse import quote_plus,parse_qs,unquote
+HELP=HELP+'\n✧ 查資料\n打查資料＋主題，我搜尋多個公開網站整理附連結'
+LONG_TRIGGERS=LONG_TRIGGERS+('查資料','搜尋','查一下','幫我查','找資料','上網查')
+CMD_PREFIX=CMD_PREFIX+('查資料','搜尋','查一下','幫我查','找資料','上網查')
+def _fetch_text(url):
+ if not _safe_url(url):return ''
+ try:
+  r=requests.get(url,headers={'User-Agent':'Mozilla/5.0'},timeout=8)
+  if r.status_code!=200 or not _safe_url(r.url):return ''
+  if 'pdf' in r.headers.get('Content-Type',''):return _pdf_text(r.content[:5242880])[:3500]
+  text=_decode_text(r.content[:1048576]);text=re.sub(r'<(script|style|noscript)[^>]*>.*?</\1>',' ',text,flags=re.I|re.S)
+  return _xml_text(text.encode())[:3500]
+ except Exception:return ''
+def _search_web(query):
+ results=[];seen=set()
+ def add(title,url,snippet=''):
+  url=_html.unescape(url or '').strip()
+  if 'uddg=' in url:
+   try:url=unquote(parse_qs(urlparse(url).query).get('uddg',[''])[0])
+   except Exception:pass
+  if url.startswith('//'):url='https:'+url
+  if not url.startswith('http') or url in seen or any(w in url for w in ('duckduckgo.com','bing.com','google.com/search')):return
+  seen.add(url);results.append({'title':_xml_text(str(title).encode())[:120],'url':url,'snippet':_xml_text(str(snippet).encode())[:300]})
+ headers={'User-Agent':'Mozilla/5.0','Accept-Language':'zh-TW,zh;q=0.9'}
+ try:
+  r=requests.get('https://html.duckduckgo.com/html/?q='+quote_plus(query),headers=headers,timeout=10);print('search ddg',r.status_code,flush=True)
+  for m in re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',r.text,re.S):add(m.group(2),m.group(1))
+  snippets=re.findall(r'class="result__snippet"[^>]*>(.*?)</a>',r.text,re.S)
+  for i,s in enumerate(snippets[:len(results)]):results[i]['snippet']=_xml_text(s.encode())[:300]
+ except Exception as e:print('search ddg error',repr(e),flush=True)
+ try:
+  r=requests.get('https://www.bing.com/search?q='+quote_plus(query)+'&setlang=zh-Hant',headers=headers,timeout=10);print('search bing',r.status_code,flush=True)
+  for m in re.finditer(r'<li class="b_algo".*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?(?:<p[^>]*>(.*?)</p>)?',r.text,re.S):add(m.group(2),m.group(1),m.group(3) or '')
+ except Exception as e:print('search bing error',repr(e),flush=True)
+ return results[:6]
+def _research(query):
+ query=str(query or '').strip()
+ if not query:return '♡ 查資料\n✿ 打查資料加主題，我搜尋多個公開網站整理附連結'
+ sources=_search_web(query)
+ if not sources:return '♡ 查不到公開來源\n✿ 換個關鍵字再查，或貼連結給我讀'
+ blocks=[]
+ for i,s in enumerate(sources[:4],1):
+  body=_fetch_text(s['url']) if i<=3 else ''
+  blocks.append('來源'+str(i)+' '+s['title']+'\n連結 '+s['url']+'\n摘要 '+s['snippet']+'\n內容 '+body)
+ out=ai('你是共學小幫手，依多個公開網站來源整理查資料結果。只用來源內容，不編造；來源不一致就列點說差異；每個重點後標來源編號像 [1]。全部列點，每點一行開頭 ✿，最多12行，不要 markdown 星號井號句號。格式 ♡ 查到重點、✧ 注意、⋆ 來源。來源段只列編號和網站名稱，不要自己改連結，我會在後面附正確連結。\n查詢:'+query+'\n最近討論:\n'+_relevant_context()+'\n來源內容:\n'+'\n\n'.join(blocks))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:4],1))
+ if out:return out+'\n\n⋆ 來源連結\n'+links
+ return '♡ 查到來源\n'+'\n'.join('✿ '+s['title']+' '+s['snippet'] for s in sources[:4])+'\n\n⋆ 來源連結\n'+links
+_prev_search_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?')
+ for w in ('查資料','搜尋','查一下','幫我查','找資料','上網查'):
+  if clean==w:return _research('')
+  if clean.startswith(w+' ') or clean.startswith(w+'：') or clean.startswith(w+':'):return _research(clean[len(w):].strip(' ：:'))
+ return _prev_search_handle(text,group)
