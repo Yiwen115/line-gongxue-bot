@@ -1200,3 +1200,16 @@ def handle(text,group=False):
  if game and ask and not clean.startswith(('查資料','搜尋','查一下','幫我查','找資料','上網查')):
   return _research_style(clean,style)
  return _prev_game_handle(text,group)
+
+# 聊天模式 quick reply 按鈕
+MODE_BUTTONS=[('閒聊版','閒聊版'),('嚴謹版','嚴謹版'),('討論模式','討論模式')]
+_prev_button_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?')
+ out=_prev_button_handle(text,group)
+ if not out:return out
+ mode_cmd=any(w in clean for w in ('聊天模式','雜七雜八','閒聊版','隨性版','嚴謹版','認真版','討論模式','認真模式')) or clean in ('使用說明','幫助','指令','開始','選單','help','說明','你還在嗎','還在嗎','在嗎')
+ if mode_cmd:
+  text_out=out[0] if isinstance(out,tuple) else out
+  return (str(text_out)+'\n\n✿ 點下面按鈕切換',MODE_BUTTONS)
+ return out
