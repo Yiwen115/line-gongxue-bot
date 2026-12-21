@@ -788,3 +788,87 @@ def _topic_outline_assign(topic_input,group):
  if out:
   st['outline']=out;st['assignments']=out;st['confirmed']=False;st['stage']='待確認題目與分工';_save_state();return out
  return '♡ 題目\n請給我題目，我抓上面內容整理\n\n✧ 大概目錄\n依上面討論範圍排3到5項\n\n⋆ 分工\n誰講哪個問題最多，就多負責那一塊\n\n✿ 回我\n直接回題目就可以'
+
+# 全面精修：自然、安靜、格式、AI 不亂回、真標記、思考中
+def _strip_md(s):
+ s=str(s or '')
+ s=re.sub(r'\*+','',s);s=re.sub(r'`+','',s)
+ s=re.sub(r'(?m)^\s*#{1,6}\s*','',s)
+ s=re.sub(r'(?m)^\s*\|?\s*[-: ]+\|[-|: ]*$','',s)
+ s=s.replace('｜','｜').replace('。','')
+ s=re.sub(r'(?m)^\s*[-•]\s+','',s)
+ s=re.sub(r'\n{3,}','\n\n',s)
+ s='\n'.join(x.strip() for x in s.splitlines()).strip()
+ if len(s)>900:
+  cut=s[:900].rsplit('\n',1)[0].strip();s=cut if len(cut)>300 else s[:900].strip()
+ return s
+def ai(prompt):
+ if not GEMINI:return ''
+ guard=('\n共同規則：只用上面提供的內容，不編造人名、事實、期限、金額或共識；提出想法不等於接受分工；不清楚就寫待確認；不反轉說話者立場；依情境自然回，不要套模板，不要詭異套話；不要 markdown、星號、井號、表格、句號；盡量12行內，標題才可少量韓系符號，句子本身自然')
+ for model in ('gemini-3.5-flash-lite','gemini-flash-latest'):
+  try:
+   r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':str(prompt)+guard}]}]},timeout=9)
+   print('Gemini model',model,'status',r.status_code,flush=True)
+   if r.status_code==200:
+    parts=r.json().get('candidates',[{}])[0].get('content',{}).get('parts',[])
+    out=_strip_md(''.join(p.get('text','') for p in parts))
+    if out:return out
+  except Exception as e:print('Gemini error',model,repr(e),flush=True)
+ return ''
+def _mention_obj(text,quick,to):
+ text=str(text).replace('{','').replace('}','')[:4900];members=MEMBERS.get(to,{});subs={}
+ for name,uid in sorted(members.items(),key=lambda x:-len(x[0])):
+  if '@'+name not in text:continue
+  ph='m'+str(len(subs)+1);subs[ph]={'type':'mention','mentionee':{'type':'user','userId':uid}};text=text.replace('@'+name,'{'+ph+'}')
+ msg={'type':'textV2','text':text,'substitution':subs} if subs else {'type':'text','text':text}
+ if quick:msg['quickReply']={'items':[{'type':'action','action':{'type':'message','label':label,'text':value}} for label,value in quick]}
+ return msg
+CMD_EXACT=set(QUIET_EXACT)|set(SHORT_EXACT)|{'分工','統整','潤詞','記帳','陪跑','認識','拆解','聊天','進度','任務','投票','抽籤','抽運勢','討論統整','智慧分工','任務進度','思緒整理','友善潤詞','認識共學','報告目錄','工作量分析','確認分工','修改分工','合作工作區','友善翻譯','情境練習','知識檢核','我完成了','我卡住了','卡關','溫和版','堅定版','正式版'}
+CMD_PREFIX=('分工','統整','潤詞','友善潤詞','友善翻譯','記帳','陪跑','拆解','聊天','進度','任務','投票','抽籤','討論統整','智慧分工','任務進度','思緒整理','報告目錄','工作量分析','確認分工','修改分工','情境練習','知識檢核','使用說明')
+INTENT_PHRASES=('幫我整理','整理一下','整理討論','誰做什麼','分一下工','幫我分工','目錄怎麼排','腦袋很亂','思緒很亂','陪我做','換我做','我改做')
+SELF_PHRASES=('我擅長','我可以做','我沒空','我有空','我負責','我完成了','我卡住了')
+def _is_command(clean):
+ if clean in CMD_EXACT:return True
+ if any(clean.startswith(w+' ') or clean.startswith(w+'：') or clean.startswith(w+':') for w in CMD_PREFIX):return True
+ if any(w in clean for w in INTENT_PHRASES):return True
+ if any(clean.startswith(w) for w in SELF_PHRASES):return True
+ return False
+def _topic_like(clean):
+ if not clean or len(clean)>40:return False
+ if any(w in clean for w in ('題目','主題','報告','關於')):return True
+ if any(w in clean for w in ('我覺得','不要','哈哈','好餓','好累','想睡','為什麼','怎麼辦','？','?')):return False
+ return True
+_prev_polish_handle=handle
+def handle(text,group=False):
+ raw=str(text or '').strip();clean=re.sub(r'@\S+','',raw).strip(' ：:，,。！!？?')
+ key=CURRENT.get('key','group' if group else 'private')
+ if PENDING_TOPIC.get(key) and clean not in CMD_EXACT and not _is_command(clean):
+  PENDING_TOPIC.pop(key,None)
+  if _topic_like(clean):return _topic_outline_assign('題目是 '+clean,group)
+  if group and GROUP_MODES.get(CURRENT,'discuss')!='chat':return None
+ if group and GROUP_MODES.get(CURRENT,'discuss')!='chat' and not _is_command(clean) and '@共學小幫手' not in raw and '@小幫手' not in raw:return None
+ return _prev_polish_handle(text,group)
+def webhook_polish():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ in ('join','follow'):reply(e.get('replyToken'),WELCOME);continue
+  if typ!='message' or e.get('message',{}).get('type')!='text':continue
+  msg=e.get('message',{});text=msg.get('text','');clean=re.sub(r'@\S+','',text).strip(' ：:，,。！!？?')
+  name=_display_name(src);_remember(key,name+'：'+text)
+  mentionees=(msg.get('mention',{}) or {}).get('mentionees',[]) or []
+  mentioned_self=any(m.get('isSelf') for m in mentionees) or '@共學小幫手' in text or '@小幫手' in text
+  mode=GROUP_MODES.get(CURRENT,'discuss');pending=bool(PENDING_TOPIC.get(key)) and _topic_like(clean)
+  will_reply=(not group) or mode=='chat' or mentioned_self or pending or _is_command(clean)
+  if not will_reply:
+   print('LINE group message',group,'text',text[:80],'reply False',flush=True);continue
+  long_cmd=pending or any(clean==w or clean.startswith(w+' ') for w in LONG_TRIGGERS) or any(w in clean for w in INTENT_PHRASES)
+  if long_cmd and clean not in SHORT_EXACT:
+   word='統整中' if pending or any(w in clean for w in ('統整','分工','目錄','整理','誰做什麼')) else '思考中'
+   _push_msg(key,'♡ '+word+'\n等等我一下，我抓上面內容整理')
+  out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True)
+  _send_result(e.get('replyToken'),key,out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_polish
