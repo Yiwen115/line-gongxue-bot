@@ -1372,3 +1372,36 @@ def handle(text,group=False):
   return '⋆ 來源\n'+links if links else '✿ 剛剛那題沒有存到來源，再問一次並加附來源'
  return _prev_source_ask_handle(text,group)
 CMD_EXACT.update({'來源','附來源','來源呢','連結呢','給我來源','給我連結'})
+
+# 追問選項按鈕
+LAST_ANSWER={}
+FOLLOWUPS=('再詳細一點','簡單講','舉例','下一步','反例呢','繼續聊','換話題')
+CMD_EXACT.update(set(FOLLOWUPS))
+def _followup_buttons(clean,out,key):
+ s=str(out)
+ if any(w in s for w in ('裝備分配','戰棋','陣容')):labels=['裝備優化','陣容優化','附來源','再詳細一點']
+ elif any(w in s for w in ('大概目錄','先確認題目')):labels=['確認目錄','修改目錄','討論統整','下一步']
+ elif any(w in s for w in ('分工','誰做什麼')):labels=['確認分工','修改分工','任務進度','下一步']
+ elif any(w in s for w in ('共識','待決')):labels=['智慧分工','報告目錄','再詳細一點','下一步']
+ elif any(w in s for w in ('結論','證據')):labels=['附來源','再詳細一點','簡單講','反例呢']
+ elif GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')!='rigorous':labels=['繼續聊','換話題','簡單講','下一步']
+ else:labels=['再詳細一點','簡單講','舉例','下一步']
+ return [(x,x) for x in labels]
+_prev_followup_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ if clean in FOLLOWUPS:
+  last=LAST_ANSWER.get(key,'')
+  style=CHAT_STYLE.get(key,_state().get('chat_style','casual'))
+  if clean=='繼續聊':out=ai('閒聊版接著最近對話自然短回1到3句，不要報告列點標題來源，不要句號。最近對話:\n'+_context(20)) or '♡ 繼續，我聽著'
+  elif clean=='換話題':out='♡ 好，換一個\n✿ 你想聊吃的、遊戲，還是最近煩的事'
+  else:
+   prompt='依上一則回答追問：'+clean+'。不要重複整段，不要廢話。嚴謹版保持結論證據分段，閒聊版短回，討論模式列點。不要 markdown 星號井號句號。上一則回答:\n'+last+'\n最近對話:\n'+_context(30)
+   out=ai(prompt) or '✿ 我接著上一題補充，先抓重點往下走'
+  LAST_ANSWER[key]=out;return (out,_followup_buttons(clean,out,key))
+ out=_prev_followup_handle(text,group)
+ if not out:return out
+ if isinstance(out,tuple):
+  LAST_ANSWER[key]=str(out[0]);return out
+ LAST_ANSWER[key]=str(out)
+ return (str(out),_followup_buttons(clean,out,key))
