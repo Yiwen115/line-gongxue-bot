@@ -254,3 +254,37 @@ def handle(text,group=False):
  return _prev4_handle(text,group)
 
 def ai(prompt):return _clean2(_prev_ai(prompt))
+
+# 潤詞選版使用已生成版本
+POLISH_CACHE={}
+BAD_WORDS=('滾','廢物','白痴','笨蛋','去死','沒用','不會用就')
+def _safe_versions(b):
+ if '會不會用' in b:return {'溫和':'想確認一下，你知道怎麼用嗎','堅定':'請告訴我你會不會用，我再決定怎麼協助','正式':'想確認您是否熟悉使用方式，謝謝'}
+ if '好了沒' in b or '好沒' in b:return {'溫和':'想確認一下，你那邊進度到哪了呢','堅定':'請告訴我你目前的進度','正式':'想確認您目前的進度，謝謝'}
+ return {'溫和':'想確認一下，可以跟我說目前的情況嗎','堅定':'請直接告訴我目前的情況','正式':'想確認目前的情況，謝謝'}
+def _parse_versions(out,b):
+ versions={}
+ for ver in ('溫和','堅定','正式'):
+  m=re.search(ver+r'[^\n]*\n+([^\n]+)',out or '')
+  if m:versions[ver]=_sentence(m.group(1).strip('「」\"'))
+ safe=_safe_versions(b)
+ for ver in ('溫和','堅定','正式'):
+  if ver not in versions or not versions[ver] or any(w in versions[ver] for w in BAD_WORDS):versions[ver]=safe[ver]
+ return versions
+_prev5_handle=handle
+def handle(text,group=False):
+ t=text.strip()
+ for ver in ('溫和','堅定','正式'):
+  if t.startswith('潤詞'+ver+' '):
+   b=t[len('潤詞'+ver):].strip()
+   if b in POLISH_CACHE:return POLISH_CACHE[b][ver]
+   out=ai('把原句改成'+ver+'版 只輸出完整一句 不要標題 引號 說明 顏文字 符號 表情 句子本身不加符號 保留原意與說話者立場 不反轉主客 不新增意思 溫和堅定正式都不兇不罵人 堅定只是清楚直接 不是兇 例 你會不會用啊 是問對方會不會用 不是罵對方不會用 例 你到底好了沒 是問對方進度 原句 '+b)
+   sentence=_sentence(out.splitlines()[0].strip('「」\"')) if out else ''
+   if not sentence or any(w in sentence for w in BAD_WORDS):sentence=_safe_versions(b)[ver]
+   return sentence
+ if t.startswith(('潤詞 ','潤詞：','潤詞:')):
+  b=t[2:].strip(' :：')
+  out=ai('幫忙潤詞 保留原意與說話者立場 不反轉主客 不新增意思 溫和堅定正式都不兇不罵人 堅定只是清楚直接 不是兇 例 你會不會用啊 是問對方會不會用 不是罵對方不會用 例 你到底好了沒 是問對方進度 不是叫對方等 三版各一句完整 標題加少量韓系符號並分段空行 潤好的句子本身不加符號 顏文字 表情 格式 ♡ 溫和 空行 句子 空行 ✧ 堅定 空行 句子 空行 ⋆ 正式 空行 句子 原句 '+b)
+  versions=_parse_versions(out,b);POLISH_CACHE[b]=versions
+  return '♡ 溫和\n\n'+versions['溫和']+'\n\n✧ 堅定\n\n'+versions['堅定']+'\n\n⋆ 正式\n\n'+versions['正式']+'\n\n✿ 選版本\n\n點下方按鈕，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
+ return _prev5_handle(text,group)
