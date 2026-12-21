@@ -1405,3 +1405,20 @@ def handle(text,group=False):
   LAST_ANSWER[key]=str(out[0]);return out
  LAST_ANSWER[key]=str(out)
  return (str(out),_followup_buttons(clean,out,key))
+
+# 移除來源編號
+def _remove_source_numbers(s):
+ s=str(s or '')
+ s=re.sub(r'\s*\[\d+(?:\s*,\s*\d+)*\]','',s)
+ s=re.sub(r'來源\d+','來源',s)
+ for mark in ('⋆ 來源\n','⋆ 來源連結\n'):
+  if mark in s:
+   body,links=s.split(mark,1);links=re.sub(r'(?m)^\d+\.\s+','',links);s=body+mark+links
+ return re.sub(r'\n{3,}','\n\n',s).strip()
+_prev_strip_md_numbers=_strip_md
+def _strip_md(s):return _remove_source_numbers(_prev_strip_md_numbers(s))
+_prev_no_source_num_handle=handle
+def handle(text,group=False):
+ out=_prev_no_source_num_handle(text,group)
+ if isinstance(out,tuple):return (_remove_source_numbers(out[0]),out[1])
+ return _remove_source_numbers(out) if out else out
