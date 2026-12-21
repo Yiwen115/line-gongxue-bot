@@ -472,3 +472,26 @@ def webhook_final():
    text=e['message'].get('text','');_remember(key,text);reply(e.get('replyToken'),handle(text,group))
  return jsonify(ok=True)
 app.view_functions['webhook']=webhook_final
+
+# 群組指令正規化與 join 歡迎
+_prev11_handle=handle
+GROUP_CMDS=('使用說明','討論統整','智慧分工','任務進度','思緒整理','友善潤詞','認識共學','報告目錄','工作量分析','確認分工','修改分工','合作工作區','資源連結','認識ADHD','情境練習','知識檢核','友善翻譯','分工','統整','潤詞','記帳','陪跑','認識','拆解','進度','聊天','網站')
+def handle(text,group=False):
+ t=re.sub(r'@\S+','',text or '').strip(' \t\n，。！？!?、')
+ if group:
+  for cmd in GROUP_CMDS:
+   if cmd in t:
+    t=t[t.index(cmd):].strip();break
+ return _prev11_handle(t,group)
+def webhook_group():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ=='join':reply(e.get('replyToken'),WELCOME)
+  elif typ=='follow':reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');_remember(key,text);out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True);reply(e.get('replyToken'),out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_group
