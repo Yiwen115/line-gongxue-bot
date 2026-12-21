@@ -597,3 +597,31 @@ def handle(text,group=False):
   GROUP_MODES[CURRENT]='chat';MODES['group' if group else 'private']='雜七雜八'
   return '♡ 聊天模式開了\n\n每句我都會陪你們亂聊 ✿\n想認真做事再打討論模式'
  return _prev_mode_text_handle(text,group)
+
+# 分工先要題目，再大概目錄，再分工
+PENDING_TOPIC={}
+_prev_topic_handle=handle
+def _topic_outline_assign(topic_input,group):
+ ctx=_context(60);st=_state() if '_state' in globals() else {}
+ prompt=('你是共學小幫手，現在要分工。必須抓上面最近對話內容，不要只回格式，不要叫使用者自己整理誰做什麼。順序固定：先跟使用者要題目或確認題目，再給大概目錄，最後才依目錄分工。'
+ '如果上面或本次輸入已經有明確題目，就寫我抓到的題目並請大家確認是不是這個；如果題目不清楚，就明確問請給我題目或報告名稱，不要編造題目。'
+ '大概目錄要依上面內容推，不要亂加沒提到的章節；每章寫具體要做什麼。分工是提案，依上面提到的能力、時間、工作量、依賴關係分；沒提到的人名、能力、期限不要編造，放待確認。提出想法不等於接受分工，必須請組員確認或修改。'
+ '格式分段空行，標題少量韓系符號，不要句號，不要顏文字或表情：♡ 先確認題目、✧ 大概目錄、⋆ 依目錄分工、✿ 請你們回覆。最後提醒直接回題目就可以，我會接著調整目錄和分工；題目正確就回確認分工，要改就直接說怎麼改。'
+ '\n本次輸入:'+str(topic_input or '')+'\n上面最近對話:\n'+ctx+'\n已存狀態:'+str(st)[:1200])
+ out=ai(prompt)
+ if out:
+  try:
+   st['outline']=out;st['assignments']=out;st['confirmed']=False;st['stage']='待確認題目與分工';_save_state()
+  except Exception:pass
+  return out
+ return ('♡ 先確認題目\n\n請給我題目或報告名稱，我抓上面內容一起整理\n如果上面已經有題目，直接回我確認就可以\n\n✧ 大概目錄\n\n先依題目和上面討論排章節，每章再寫具體工作\n\n⋆ 依目錄分工\n\n目錄確認後，依能力、時間和工作量提出分工提案\n沒講清楚的人或任務先放待確認\n\n✿ 請你們回覆\n\n直接回題目就可以，我會接著給目錄和分工')
+def handle(text,group=False):
+ raw=str(text or '').strip();clean=re.sub(r'@\S+','',raw).strip(' ：:，,。！!？?')
+ key=CURRENT.get('key','group' if group else 'private') if isinstance(CURRENT,dict) else CURRENT
+ if clean in ('確認分工','我確認','確認','可以','好','OK','ok') or any(w in clean for w in ('修改分工','換我做','我改做','調整分工','討論模式','聊天模式','雜七雜八模式')):
+  PENDING_TOPIC.pop(key,None);return _prev_topic_handle(text,group)
+ if PENDING_TOPIC.get(key) and clean and not any(clean.startswith(w) for w in QUIET_TRIGGERS):
+  PENDING_TOPIC.pop(key,None);return _topic_outline_assign('題目是 '+clean,group)
+ if clean in ('分工','智慧分工','誰做什麼','分一下工','幫我分工') or clean.startswith(('分工 ','智慧分工 ','誰做什麼 ','分一下工 ','幫我分工 ')):
+  PENDING_TOPIC[key]=True;return _topic_outline_assign(clean,group)
+ return _prev_topic_handle(text,group)
