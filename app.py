@@ -1727,3 +1727,49 @@ def handle(text,group=False):
   _archive_segment(key)
  return _prev_memory_handle(text,group)
 CMD_EXACT.update({'繼續上次討論','接上一版','看上次統整','上次統整','上次目錄','上次分工'})
+
+# 最後全面精修
+HELP=('♡ 共學小幫手\n\n核心流程\n討論統整 → 報告目錄 → 工作量分析 → 智慧分工 → 確認修改 → 任務拆解 → 進度陪跑\n\n六格選單\n討論統整｜智慧分工｜任務進度\n思緒整理｜友善潤詞｜認識共學\n\n自然說就可以\n幫我整理討論、目錄怎麼排、誰做什麼\n我擅長簡報、我沒空、我完成了、我卡住了\n繼續上次討論可以叫回上一段\n\n模式\n討論模式：平常安靜保存，指令或標記才回\n閒聊版：自然聊天，少量表情\n嚴謹版：正常正式，查證清楚\n\n圖片、檔案、連結、查資料都可以傳給我\n潤詞請私訊，選版只回一句方便複製\n\n網站\nhttps://yiwen115.github.io/ai-study-team/')
+_prev_ai_final=ai
+def ai(prompt):
+ return _prev_ai_final(str(prompt)+'\n最終規則：正常標點，逗號、問號、冒號、頓號適當使用；標題少量符號點綴，內文乾淨；不寫來源編號；嚴謹版正常正式、不挑釁、不反問；閒聊版自然少量表情；不亂回，不編造')
+_prev_final_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ out=_prev_final_handle(text,group)
+ if not isinstance(out,tuple):return out
+ text_out,buttons=out
+ if buttons==MODE_BUTTONS or any(label in ('溫和版','堅定版','正式版') for label,_ in buttons):return out
+ substantive=any(w in clean+str(text_out) for w in ('討論統整','智慧分工','報告目錄','工作量','任務進度','裝備','陣容','大數據','查資料','結論','證據','共識','待決','分工','目錄','記帳','進度','繼續上次','上次'))
+ if not substantive:return str(text_out)
+ return (str(text_out),_followup_buttons(clean,text_out,key))
+
+# 依人統整與關鍵字查紀錄
+_prev_person_keyword_handle=handle
+def handle(text,group=False):
+ raw=str(text or '').strip();key=CURRENT.get('key','group' if group else 'private');seg=_segment_state(key);st=_state()
+ previous=any(w in raw for w in ('查上次討論','上次討論查','上一段查'))
+ messages=list(st.get('previous_discussion_messages',[])) if previous else list(seg['messages'])
+ scope='上一段討論' if previous else '這段討論'
+ person=''
+ m=re.search(r'@([^\s，。！？?]+)',raw)
+ if m and any(w in raw for w in ('說的話','說了什麼','說過什麼','統整','整理')):person=m.group(1).strip()
+ keyword=''
+ for w in ('查關鍵字','搜尋紀錄','查紀錄','關鍵字查詢','紀錄搜尋'):
+  if w in raw:keyword=raw.split(w,1)[-1].strip(' ：:，,。！!？?');break
+ if person or keyword:
+  if person:
+   hits=[x for x in messages if x.startswith(person+'：') or x.startswith(person+':')]
+   title=person+' 說過的重點'
+  else:
+   hits=[x for x in messages if keyword and keyword in x]
+   title='關鍵字「'+keyword+'」相關訊息'
+  if not hits:
+   out=scope+'裡沒找到。'
+   if not previous:out+='可以打查上次討論，再查上一段。'
+   return (out,_followup_buttons(raw,out,key))
+  out=ai('只整理下面訊息，不要混入其他內容，不要編造沒說過的話。列點整理重點，每點一行，正常標點，標題少量點綴，內文乾淨。標題用：'+title+'。訊息:\n'+'\n'.join(hits[-40:]))
+  if not out:out=title+'\n'+'\n'.join('・'+x for x in hits[-12:])
+  return (out,_followup_buttons(raw,out,key))
+ return _prev_person_keyword_handle(text,group)
+INTENT_PHRASES=INTENT_PHRASES+('說的話','說了什麼','查關鍵字','搜尋紀錄','查紀錄','查上次討論')
