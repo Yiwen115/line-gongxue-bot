@@ -1512,3 +1512,32 @@ _prev_mode_lock_handle=handle
 def handle(text,group=False):
  key=CURRENT.get('key','group' if group else 'private');_sync_state(key)
  return _prev_mode_lock_handle(text,group)
+
+# 嚴謹版語氣認真清楚
+_prev_ai_rigorous_tone=ai
+def ai(prompt):
+ key=CURRENT.get('key','private')
+ try:_sync_state(key)
+ except Exception:pass
+ if GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous':
+  prompt=str(prompt)+'\n嚴謹版語氣規則：認真、清楚、直接陳述；不耍寶、不開玩笑、不閒聊、不接梗、不反問、不吐槽、不使用口語語助詞；不用哈哈、欸、啦、喔、嘛、呢；不確定就寫證據不足；結論先行，理由條列清楚'
+ return _prev_ai_rigorous_tone(prompt)
+_prev_rigorous_tone_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');_sync_state(key)
+ rigorous=GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous'
+ if rigorous and clean=='換話題':
+  out='請提供下一個主題，我會依嚴謹版整理'
+  return (out,_followup_buttons(clean,out,key))
+ out=_prev_rigorous_tone_handle(text,group)
+ if not rigorous or not out:return out
+ if isinstance(out,tuple):
+  text_out=str(out[0]);buttons=out[1]
+ else:
+  text_out=str(out);buttons=_followup_buttons(clean,text_out,key)
+ lines=[]
+ for line in text_out.splitlines():
+  line=re.sub(r'(哈哈|欸|啦|喔|嘛|呢)(?=$|[，。！？])','',line.strip())
+  if line.endswith(('？','?')) and clean not in ('嚴謹版','認真版'):line=line.rstrip('？?')
+  lines.append(line)
+ return ('\n'.join(lines).strip(),buttons)
