@@ -459,3 +459,16 @@ def handle(text,group=False):
 def _remember(key,text):
  if not text:return
  MEMORY.setdefault(key,[]).append(text.strip());MEMORY[key]=MEMORY[key][-80:];_save_state()
+
+# join 只紀錄不主動傳訊
+def webhook_final():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ=='follow':reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');_remember(key,text);reply(e.get('replyToken'),handle(text,group))
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_final
