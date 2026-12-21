@@ -1131,3 +1131,37 @@ def handle(text,group=False):
   if clean==w:return _research('')
   if clean.startswith(w+' ') or clean.startswith(w+'：') or clean.startswith(w+':'):return _research(clean[len(w):].strip(' ：:'))
  return _prev_search_handle(text,group)
+
+# 聊天模式閒聊版與嚴謹版
+CHAT_STYLE={}
+HELP=HELP+'\n✧ 聊天兩版\n閒聊版隨性聊也可查資料，嚴謹版認真查多來源附連結'
+CMD_EXACT.update({'閒聊版','隨性版','聊天閒聊版','嚴謹版','認真版','聊天嚴謹版','查資料嚴謹版'})
+def _research_style(query,style):
+ sources=_search_web(query)
+ if not sources:return '♡ 查不到公開來源\n✿ 換個關鍵字再查，或貼連結給我讀'
+ limit=5 if style=='rigorous' else 3;blocks=[]
+ for i,s in enumerate(sources[:limit],1):blocks.append('來源'+str(i)+' '+s['title']+'\n連結 '+s['url']+'\n摘要 '+s['snippet']+'\n內容 '+_fetch_text(s['url']))
+ if style=='rigorous':
+  prompt='你是共學小幫手嚴謹版，認真查詢各處資料。只用來源內容，交叉比對多個來源，區分多數來源一致、來源不一致、證據不足；每個結論標來源編號像 [1][2]；不確定就明說，不要把推測寫成事實。全部列點，每點一行開頭 ✿，最多14行，不要 markdown 星號井號句號。格式 ♡ 結論、✧ 證據、⋆ 不一致與限制、✿ 來源。來源段只寫編號與名稱，正確連結由系統附上。'
+ else:
+  prompt='你是共學小幫手閒聊版，隨性自然回答，也可以查資料。只用來源內容，不編造；講重點就好，不要太正式，不要長篇；每個重點可標來源編號。列點每點一行開頭 ✿，最多8行，不要 markdown 星號井號句號。格式 ♡ 我查到、✧ 簡單說、⋆ 來源。'
+ out=ai(prompt+'\n查詢:'+query+'\n最近討論:\n'+_relevant_context()+'\n來源內容:\n'+'\n\n'.join(blocks))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:limit],1))
+ return (out+'\n\n⋆ 來源連結\n'+links) if out else ('♡ 查到來源\n'+'\n'.join('✿ '+s['title']+' '+s['snippet'] for s in sources[:limit])+'\n\n⋆ 來源連結\n'+links)
+_prev_style_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ if clean in ('閒聊版','隨性版','聊天閒聊版','切閒聊版','開閒聊版'):
+  GROUP_MODES[key]='chat';CHAT_STYLE[key]='casual';st['mode']='chat';st['chat_style']='casual';_save_state()
+  return '♡ 閒聊版開了\n\n✿ 每句隨性回，也可以直接問我查資料\n✿ 想認真查證打嚴謹版\n✿ 想做事打討論模式'
+ if clean in ('嚴謹版','認真版','聊天嚴謹版','查資料嚴謹版','切嚴謹版','開嚴謹版'):
+  GROUP_MODES[key]='chat';CHAT_STYLE[key]='rigorous';st['mode']='chat';st['chat_style']='rigorous';_save_state()
+  return '✧ 嚴謹版開了\n\n✿ 問我問題，我會查多個公開來源交叉比對\n✿ 結論附來源編號與連結，不確定會明說\n✿ 想放鬆打閒聊版'
+ query=''
+ for w in ('查資料','搜尋','查一下','幫我查','找資料','上網查'):
+  if clean.startswith(w+' ') or clean.startswith(w+'：') or clean.startswith(w+':'):query=clean[len(w):].strip(' ：:');break
+ factual=bool(query) or any(w in clean for w in ('是什麼','為什麼','怎麼','多少','哪裡','誰是','何時','真的嗎','證據','資料','來源')) or clean.endswith(('?','？'))
+ in_chat=GROUP_MODES.get(key,'discuss')=='chat' or not group
+ if in_chat and factual and len(clean)>=4 and not any(w in clean for w in ('好餓','好累','想睡','哈哈','晚安','早安')):
+  return _research_style(query or clean,style)
+ return _prev_style_handle(text,group)
