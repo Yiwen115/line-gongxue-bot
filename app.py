@@ -1541,3 +1541,28 @@ def handle(text,group=False):
   if line.endswith(('？','?')) and clean not in ('嚴謹版','認真版'):line=line.rstrip('？?')
   lines.append(line)
  return ('\n'.join(lines).strip(),buttons)
+
+# 嚴謹版短句直接
+_prev_ai_rigorous_short=ai
+def ai(prompt):
+ key=CURRENT.get('key','private')
+ try:_sync_state(key)
+ except Exception:pass
+ if GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous':
+  prompt=str(prompt)+'\n長度規則優先：短句直接，沒事就1到2句；一般問題最多6行；只有裝備分配或查證才分段；不要系統報告，不要正式長篇，不要重複結論證據注意；能一句講完就一句'
+ return _prev_ai_rigorous_short(prompt)
+_prev_rigorous_short_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');_sync_state(key)
+ rigorous=GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous'
+ out=_prev_rigorous_short_handle(text,group)
+ if not rigorous or not out:return out
+ text_out=str(out[0] if isinstance(out,tuple) else out);buttons=out[1] if isinstance(out,tuple) else _followup_buttons(clean,text_out,key)
+ data=any(w in clean+text_out for w in ('大數據','裝備','陣容','查資料','證據'))
+ lines=[x.strip() for x in text_out.splitlines() if x.strip()]
+ if not data:
+  lines=[x for x in lines if x not in ('結論','證據','注意','裝備分配')]
+  lines=lines[:3]
+ else:
+  lines=lines[:12]
+ return ('\n'.join(lines).strip(),buttons)
