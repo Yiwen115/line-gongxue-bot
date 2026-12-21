@@ -1258,3 +1258,44 @@ def handle(text,group=False):
   out=ai('閒聊版直接自然短回1到3句，不要報告列點標題來源，不要查戰績，不要編造數字，不要句號。最近對話:\n'+_context(20)+'\n這一句:'+clean)
   return '\n'.join(out.splitlines()[:3]) if out else '♡ 我在，繼續說'
  return _prev_casual2_handle(text,group)
+
+# 嚴謹版圖片脈絡加戰棋大數據
+LAST_IMAGE={}
+INTENT_PHRASES=INTENT_PHRASES+('大數據','裝備優化','陣容優化','裝備怎麼配','怎麼優化')
+LONG_TRIGGERS=LONG_TRIGGERS+('大數據','裝備優化','陣容優化')
+_prev_ai_image_rigorous=_ai_image
+def _ai_image(data,mime):
+ key=CURRENT.get('key','private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ if GROUP_MODES.get(key,'discuss')=='chat' and style=='rigorous':
+  if not GEMINI or not data:return '✧ 已收到圖片\n✿ 圖片讀取失敗，再傳一次我接著查'
+  prompt='嚴謹版讀圖，只抓之後查大數據需要的資訊，不要寫讀圖報告。列點抓遊戲、版本或賽季、陣容英雄、星等、羈絆、裝備、等級、金幣、血量、對手或排名，看不清楚寫看不清楚，不要編造。最後一句提醒問大數據或裝備優化，我會結合這張圖搜尋。不要 markdown 星號井號句號，最多10行，每點開頭 ✿'
+  for model in ('gemini-3.5-flash-lite','gemini-flash-latest'):
+   try:
+    r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':prompt},{'inline_data':{'mime_type':mime or 'image/jpeg','data':base64.b64encode(data).decode()}}]}]},timeout=15)
+    if r.status_code==200:
+     parts=r.json().get('candidates',[{}])[0].get('content',{}).get('parts',[]);out=_strip_md(''.join(p.get('text','') for p in parts))
+     if out:
+      LAST_IMAGE[key]=out;st['last_image']=out;_save_state();return '✧ 已記住這張圖\n'+out
+   except Exception:pass
+  return '✧ 已收到圖片\n✿ 細節讀不清楚，直接問大數據我會依最近對話搜尋'
+ out=_prev_ai_image_rigorous(data,mime)
+ if out:LAST_IMAGE[key]=out;st['last_image']=out;_save_state()
+ return out
+def _research_tft_data(question):
+ key=CURRENT.get('key','private');st=_state();img=LAST_IMAGE.get(key) or st.get('last_image','') or _context(30)
+ query=question+' '+img[:350]+' TFT comp items best build win rate top 4 average placement tactics.tools metatft lolchess'
+ sources=_search_web(query)
+ if not sources:
+  sources=[{'title':'Tactics.tools','url':'https://tactics.tools/','snippet':''},{'title':'MetaTFT','url':'https://www.metatft.com/','snippet':''},{'title':'LoLCHESS','url':'https://lolchess.gg/','snippet':''}]
+ blocks=[]
+ for i,s in enumerate(sources[:5],1):blocks.append('來源'+str(i)+' '+s['title']+'\n連結 '+s['url']+'\n摘要 '+s['snippet']+'\n內容 '+_fetch_text(s['url']))
+ out=ai('你是共學小幫手嚴謹版，結合圖片脈絡查戰棋大數據，回答裝備與陣容優化。不要說公開查不到，不要讀圖報告，不要廢話。只用來源與圖片資訊，數字只能照來源寫，來源沒給數字就用相對建議並標來源編號。列點分圖片陣容判斷、裝備優先級、可換裝備、站位或升等建議、來源。最多14行，每點開頭 ✿，不要 markdown 星號井號句號。\n問題:'+question+'\n圖片脈絡:\n'+img+'\n來源內容:\n'+'\n\n'.join(blocks))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:5],1))
+ if out and '公開查不到' not in out:return out+'\n\n⋆ 來源連結\n'+links
+ return '✧ 結合圖片優化\n✿ 先看主C裝備是否成套，散件優先合成能立刻提升戰力的裝\n✿ 前排缺坦就補防裝，後排缺輸出就補攻速或法強\n✿ 陣容未成型先保血與經濟，不要為了單件裝備硬搜\n\n⋆ 來源連結\n'+links
+_prev_tft_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ if style=='rigorous' and any(w in clean for w in ('大數據','裝備優化','陣容優化','裝備怎麼配','怎麼優化','戰棋數據','TFT數據')):
+  return _research_tft_data(clean)
+ return _prev_tft_handle(text,group)
