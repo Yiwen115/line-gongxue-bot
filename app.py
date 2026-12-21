@@ -93,3 +93,7 @@ def webhook():
         elif typ=='message' and e.get('message',{}).get('type')=='text': reply(e.get('replyToken'),handle(e['message'].get('text',''),group))
     return jsonify(ok=True)
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.environ.get('PORT','10000')))
+
+# 歡迎訊息與 ADHD 說明定版
+HELP=HELP.replace('潤詞記得私訊 不要在群組貼原句','潤詞記得私訊 不要在群組貼原句\n\n✧ 認識 ADHD ✧\n注意力切換 起步困難 思緒跳躍時\n我會先問你 怎麼做對你比較有幫助\n不貼標籤 也不是診斷或治療\n陪跑可以拆小步 一次只做一件事 ♡')
+WELCOME='♡ 我在 ♡\n\n我是共學小幫手 🤍\n陪你們分工、統整、潤詞、記帳、陪跑\n把我邀進群組也能用，潤詞記得私訊我 ✿\n\n✧ 認識 ADHD\n注意力切換、起步困難、思緒跳躍時\n我會先問你：怎麼做對你比較有幫助\n不貼標籤，也不是診斷或治療 ♡\n\n打使用說明看指令\n想使用我們的連結可以在這裡！\n'+SITE
