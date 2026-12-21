@@ -342,3 +342,14 @@ def handle(text,group=False):
   out=ai('你是共學小幫手 依最近私訊脈絡與情境自然回應 不要每句套模板 不要詭異套話 累了先關心 討論才給看法統整下一步 一般問題直接回答 分享近況自然接話 不編造沒說的事 不加顏文字或表情 標題只在分段時加少量韓系符號 不要句號 目前模式 '+mode+' 最近對話 '+_context(20)+' 使用者說 '+t)
   return (out or '♡ 我在\n\n我有聽懂，你想先聊聊，還是要我幫你整理成下一步'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
  return _prev7_handle(text,group)
+
+# 討論模式嚴格拉回
+_prev8_handle=handle
+def _strict_discussion(b,group):
+ out=ai('你是共學小幫手 現在是討論模式 嚴格只做討論 統整 分工 不閒聊 不延伸食物日常閒聊 不接雜七雜八話題 先一句拉回討論 再依最近對話脈絡整理已知 待確認 下一步 問要討論哪個任務或誰做什麼 累了也只簡短一句關心後拉回要休息還是拆小步 不編造沒提到的事 標題加少量韓系符號分段空行 不加顏文字或表情 不要句號 格式 ♡ 拉回討論 空行 內容 空行 ✧ 統整 空行 內容 空行 ⋆ 待確認 空行 內容 空行 ✿ 下一步 空行 內容 最近對話 '+_context(50)+' 使用者說 '+b)
+ return (out or '♡ 拉回討論\n\n現在是討論模式，我們先回到任務\n\n✧ 統整\n\n最近脈絡我會幫你整理\n\n⋆ 待確認\n\n要討論哪個任務，誰做什麼\n\n✿ 下一步\n\n打分工或統整，我直接抓群組脈絡整理'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+def handle(text,group=False):
+ t=text.strip();mode=MODES['group' if group else 'private']
+ if mode=='討論' and t.startswith(('聊天 ','聊天：','聊天:')):return _strict_discussion(t[2:].strip(' :：'),group)
+ if mode=='討論' and not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and t not in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式','討論模式','回到討論模式','關閉雜七雜八模式') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _strict_discussion(t,group)
+ return _prev8_handle(text,group)
