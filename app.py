@@ -1299,3 +1299,76 @@ def handle(text,group=False):
  if style=='rigorous' and any(w in clean for w in ('大數據','裝備優化','陣容優化','裝備怎麼配','怎麼優化','戰棋數據','TFT數據')):
   return _research_tft_data(clean)
  return _prev_tft_handle(text,group)
+
+# 嚴謹版乾淨分段
+def _clean_rigorous(s):
+ lines=[]
+ for line in _strip_md(s).splitlines():
+  line=line.strip()
+  if not line or '公開查不到' in line:continue
+  if lines and line==lines[-1]:continue
+  lines.append(line)
+ return '\n'.join(lines[:16])
+def _research_tft_data(question):
+ key=CURRENT.get('key','private');st=_state();img=LAST_IMAGE.get(key) or st.get('last_image','') or _context(30)
+ sources=_search_web(question+' '+img[:350]+' TFT comp items best build win rate top 4 average placement tactics.tools metatft lolchess')
+ if not sources:sources=[{'title':'Tactics.tools','url':'https://tactics.tools/','snippet':''},{'title':'MetaTFT','url':'https://www.metatft.com/','snippet':''},{'title':'LoLCHESS','url':'https://lolchess.gg/','snippet':''}]
+ blocks=[]
+ for i,s in enumerate(sources[:5],1):blocks.append('來源'+str(i)+' '+s['title']+'\n摘要 '+s['snippet']+'\n內容 '+_fetch_text(s['url']))
+ prompt=('嚴謹版回答，格式必須乾淨固定，不要雜亂，不要重複，不要廢話，不要公開查不到。嚴格照下面四段，段與段空一行：\n'
+ '✧ 結論\n✿ 一句講最重要優化\n\n♡ 裝備分配\n✿ 英雄名：裝備一、裝備二、裝備三 [來源編號]\n✿ 英雄名：裝備一、裝備二、裝備三 [來源編號]\n\n✧ 證據\n✿ 數據或來源說法 [來源編號]\n✿ 圖片現況與建議關係\n\n⋆ 注意\n✿ 只寫一個最重要的替代或風險\n\n'
+ '裝備分配每位英雄一行，誰給什麼裝備寫清楚，不要寫主C前排這種模糊稱呼，有英雄名就用英雄名；圖片看不到英雄名才寫圖片中的輸出位或坦位。數字只能照來源，沒數字不要編。最多12行，不要 markdown 星號井號句號。')
+ out=_clean_rigorous(ai(prompt+'\n問題:'+question+'\n圖片脈絡:\n'+img+'\n來源內容:\n'+'\n\n'.join(blocks)))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:5],1))
+ if out:return out+'\n\n⋆ 來源\n'+links
+ return '✧ 結論\n✿ 先補主輸出裝，再補前排坦裝\n\n♡ 裝備分配\n✿ 圖片中的輸出位：輸出裝、攻速裝、保命裝\n✿ 圖片中的坦位：防禦裝、魔抗裝、血量裝\n\n✧ 證據\n✿ 依圖片現有陣容與公開大數據站建議整理\n\n⋆ 來源\n'+links
+_prev_research_style_clean=_research_style
+def _research_style(query,style):
+ if style!='rigorous':return _prev_research_style_clean(query,style)
+ sources=_search_web(query)
+ if not sources:return _prev_research_style_clean(query,style)
+ blocks=[]
+ for i,s in enumerate(sources[:5],1):blocks.append('來源'+str(i)+' '+s['title']+'\n摘要 '+s['snippet']+'\n內容 '+_fetch_text(s['url']))
+ prompt='嚴謹版回答，格式乾淨固定，段與段空一行：✧ 結論、♡ 證據、⋆ 不一致與限制。結論一句，證據列點每點標來源編號，不一致只寫真正差異，沒有就寫來源說法一致。最多12行，每點開頭 ✿，不要雜亂重複廢話，不要 markdown 星號井號句號。'
+ out=_clean_rigorous(ai(prompt+'\n查詢:'+query+'\n來源內容:\n'+'\n\n'.join(blocks)))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:5],1))
+ return (out+'\n\n⋆ 來源\n'+links) if out else _prev_research_style_clean(query,style)
+
+# 來源有問才附
+LAST_SOURCES={}
+def _want_sources(q):return any(w in str(q) for w in ('來源','連結','出處','附上','網址','給我網址'))
+def _store_sources(key,sources):
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources,1));LAST_SOURCES[key]=links
+ try:
+  st=_state();st['last_sources']=links;_save_state()
+ except Exception:pass
+ return links
+_prev_tft_sources=_research_tft_data
+def _research_tft_data(question):
+ out=_prev_tft_sources(question);key=CURRENT.get('key','private')
+ if '\n\n⋆ 來源\n' in out:
+  body,links=out.split('\n\n⋆ 來源\n',1);LAST_SOURCES[key]=links
+  try:
+   st=_state();st['last_sources']=links;_save_state()
+  except Exception:pass
+  return out if _want_sources(question) else body
+ return out
+_prev_style_sources=_research_style
+def _research_style(query,style):
+ out=_prev_style_sources(query,style);key=CURRENT.get('key','private')
+ for mark in ('\n\n⋆ 來源\n','\n\n⋆ 來源連結\n'):
+  if mark in out:
+   body,links=out.split(mark,1);LAST_SOURCES[key]=links
+   try:
+    st=_state();st['last_sources']=links;_save_state()
+   except Exception:pass
+   return out if _want_sources(query) else body
+ return out
+_prev_source_ask_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ if clean in ('來源','附來源','來源呢','連結','連結呢','出處','給我來源','給我連結'):
+  links=LAST_SOURCES.get(key) or _state().get('last_sources','')
+  return '⋆ 來源\n'+links if links else '✿ 剛剛那題沒有存到來源，再問一次並加附來源'
+ return _prev_source_ask_handle(text,group)
+CMD_EXACT.update({'來源','附來源','來源呢','連結呢','給我來源','給我連結'})
