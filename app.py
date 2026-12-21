@@ -288,3 +288,19 @@ def handle(text,group=False):
   versions=_parse_versions(out,b);POLISH_CACHE[b]=versions
   return '♡ 溫和\n\n'+versions['溫和']+'\n\n✧ 堅定\n\n'+versions['堅定']+'\n\n⋆ 正式\n\n'+versions['正式']+'\n\n✿ 選版本\n\n點下方按鈕，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
  return _prev5_handle(text,group)
+
+# 聊天情境判斷
+_prev6_handle=handle
+def _chat4(b,group):
+ mode=MODES['group' if group else 'private']
+ prompt='你是共學小幫手 先判斷情境再自然回應 不要每句套模板 不要詭異套話 不要重複使用者原句 不要過度正式 不編造沒說的事 不加顏文字或表情 標題只在分段時加少量韓系符號 不要句號 情境判斷 累了難過煩壓力大想哭不想做 先關心陪伴 問要休息還是要我幫忙拆小步 不要給我的看法統整下一步 討論選主題做決定問意見 才分段用 ♡ 我的看法 ✧ 統整 ⋆ 下一步 一般問題直接回答 分享近況自然接話並問一句 需要統整才統整 雜七雜八模式可以閒聊但也要接住情緒 目前模式 '+mode+' 使用者說 '+b
+ out=ai(prompt)
+ if out:return out,[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if any(w in b for w in ('累','想哭','難過','煩','壓力','不想','崩潰','睡不著')):return '♡ 先休息一下\n\n聽起來真的很累，先不用硬撐\n\n✧ 我陪你\n\n你要先休息，還是我幫你把事情拆小一點',[('討論模式','討論模式'),('雜七雜八模式','雜七雜八模式')]
+ if any(w in b for w in ('選','主題','決定','意見','討論','怎麼做','要不要')):return '♡ 我的看法\n\n先選最容易開始的方向\n\n✧ 統整\n\n'+b+'\n\n⋆ 下一步\n\n大家各補一句同意或不同意',[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ return '♡ 我在\n\n我有聽懂，你想先聊聊，還是要我幫你整理成下一步',[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+def handle(text,group=False):
+ t=text.strip()
+ if t.startswith(('聊天 ','聊天：','聊天:')):return _chat4(t[2:].strip(' :：'),group)
+ if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and t not in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式','討論模式','回到討論模式','關閉雜七雜八模式') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat4(t,group)
+ return _prev6_handle(text,group)
