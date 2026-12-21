@@ -518,3 +518,23 @@ HELP='''♡ 共學小幫手
 
 ✧ 網站
 '''+SITE
+
+# 單獨指令抓紀錄自己整理
+_prev12_handle=handle
+def _last_context_text():
+ for x in reversed(MEMORY.get(CURRENT['key'],[])[:-1]):
+  if x.strip() not in GROUP_CMDS and not x.strip().startswith(('@','使用說明')):return x.strip()
+ return ''
+def handle(text,group=False):
+ t=re.sub(r'@\S+','',text or '').strip(' \t\n，。！？!?、');ctx=_context(60);mode=MODES['group' if group else 'private']
+ if t=='聊天':
+  out=ai('你是共學小幫手 依最近群組或私訊脈絡自然參與討論 不要回格式 不要叫使用者手打格式 討論模式就接住討論提出看法並拉回統整分工 雜七雜八模式才閒聊 累了先簡短關心 不編造沒說的事 不加顏文字或表情 標題只在分段時加少量韓系符號 不要句號 目前模式 '+mode+' 最近對話 '+ctx)
+  return (out or '♡ 我在\n\n我有跟上最近討論，我們先抓一個重點往下走'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if t in ('潤詞','友善潤詞','友善翻譯'):
+  last=_last_context_text()
+  if last:return _prev12_handle('潤詞 '+last,group)
+  return '♡ 友善潤詞\n\n把想改的那句丟給我，我直接幫你改好'
+ if t=='記帳':return _prev12_handle('記帳 '+ctx,group)
+ if t in ('情境練習','知識檢核','拆解','陪跑','進度','任務','任務清單','任務進度'):return _prev12_handle(t+' '+ctx,group)
+ if t in ('認識','認識共學','認識ADHD','資源連結','合作工作區','思緒整理','討論統整','智慧分工','報告目錄','工作量分析','分工','統整'):return _prev12_handle(t,group)
+ return _prev12_handle(text,group)
