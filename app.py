@@ -872,3 +872,124 @@ def webhook_polish():
   _send_result(e.get('replyToken'),key,out)
  return jsonify(ok=True)
 app.view_functions['webhook']=webhook_polish
+
+# 圖片、檔案、連結解析
+import base64,zipfile,io,html as _html,socket,ipaddress,zlib
+from urllib.parse import urlparse
+HELP=HELP+'\n\n✧ 圖片檔案連結\n直接傳圖片或檔案給我，我會讀內容整理\n私訊貼連結我會抓網頁，群組打讀連結＋連結'
+def _line_content(mid,limit=10485760):
+ try:
+  r=requests.get('https://api-data.line.me/v2/bot/message/'+mid+'/content',headers={'Authorization':'Bearer '+TOKEN},timeout=15)
+  print('LINE content status',r.status_code,'bytes',len(r.content),flush=True)
+  if r.status_code==200 and len(r.content)<=limit:return r.content,r.headers.get('Content-Type','')
+ except Exception as e:print('LINE content error',repr(e),flush=True)
+ return b'', ''
+def _ai_image(data,mime):
+ if not GEMINI or not data:return ''
+ prompt='你是共學小幫手，讀這張圖片。先抓圖片裡的文字，再整理重點，依最近討論說跟目前任務有什麼關係。看不清楚就寫看不清楚，不要編造。不要 markdown 星號井號句號，盡量12行內，格式 ♡ 圖片內容、✧ 重點、⋆ 跟討論的關係。最近討論:\n'+_context(30)
+ for model in ('gemini-3.5-flash-lite','gemini-flash-latest'):
+  try:
+   r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':prompt},{'inline_data':{'mime_type':mime or 'image/jpeg','data':base64.b64encode(data).decode()}}]}]},timeout=15)
+   print('Gemini image',model,r.status_code,flush=True)
+   if r.status_code==200:
+    parts=r.json().get('candidates',[{}])[0].get('content',{}).get('parts',[]);out=_strip_md(''.join(p.get('text','') for p in parts))
+    if out:return out
+  except Exception as e:print('Gemini image error',repr(e),flush=True)
+ return ''
+def _decode_text(data):
+ for enc in ('utf-8-sig','utf-8','big5','cp950','utf-16'):
+  try:return data.decode(enc)
+  except Exception:pass
+ return data.decode('utf-8','ignore')
+def _xml_text(data):
+ s=_decode_text(data);s=re.sub(r'<[^>]+>',' ',s);return re.sub(r'\s+',' ',_html.unescape(s)).strip()
+def _pdf_text(data):
+ out=[]
+ for m in re.finditer(rb'stream\r?\n(.*?)\r?\nendstream',data,re.S):
+  raw=m.group(1)
+  try:raw=zlib.decompress(raw)
+  except Exception:pass
+  for s in re.findall(rb'\((?:\\.|[^\\,)])*\)\s*Tj',raw):out.append(s[1:s.rfind(b')')].decode('utf-8','ignore'))
+  for arr in re.findall(rb'\[(.*?)\]\s*TJ',raw,re.S):
+   out.append(''.join(x.decode('utf-8','ignore') for x in re.findall(rb'\((?:\\.|[^\\,)])*\)',arr)))
+ return '\n'.join(x for x in out if x.strip())
+def _file_text(data,name):
+ ext=(name.rsplit('.',1)[-1].lower() if '.' in name else '')
+ if ext in ('txt','md','csv','tsv','json','log','xml','html','htm'):return _xml_text(data) if ext in ('xml','html','htm') else _decode_text(data)
+ if ext=='pdf':return _pdf_text(data)
+ if ext in ('docx','xlsx','pptx','odt','ods','odp'):
+  try:
+   z=zipfile.ZipFile(io.BytesIO(data));parts=[]
+   for n in z.namelist():
+    if n.endswith('.xml') and any(w in n for w in ('document','sharedStrings','slide','content','sheet')):parts.append(_xml_text(z.read(n)))
+   return '\n'.join(parts)
+  except Exception:return ''
+ return ''
+def _summarize_source(kind,title,content):
+ content=re.sub(r'\n{3,}','\n\n',str(content or '')).strip()[:12000]
+ if not content:return ''
+ out=ai('你是共學小幫手，整理'+kind+'內容。只用提供內容，不要編造，抓重點、重要數字或期限、跟最近討論的關係、下一步。不要 markdown 星號井號句號，盡量12行內，格式 ♡ '+kind+'重點、✧ 重要資訊、⋆ 跟討論的關係、✿ 下一步。標題:'+title+'\n最近討論:\n'+_context(30)+'\n內容:\n'+content)
+ return out or ('♡ '+kind+'重點\n'+content[:700])
+def _safe_url(url):
+ try:
+  u=urlparse(url)
+  if u.scheme not in ('http','https') or not u.hostname:return False
+  for info in socket.getaddrinfo(u.hostname,None):
+   ip=ipaddress.ip_address(info[4][0])
+   if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:return False
+  return True
+ except Exception:return False
+def _read_link(url):
+ if not _safe_url(url):return '♡ 連結讀不到\n這個連結格式或位置不安全，我先不抓'
+ try:
+  r=requests.get(url,headers={'User-Agent':'Mozilla/5.0'},timeout=10);print('link fetch',r.status_code,r.url[:120],flush=True)
+  if r.status_code!=200 or not _safe_url(r.url):return '♡ 連結讀不到\n網站回應 '+str(r.status_code)+'，可能需要登入或擋機器人'
+  ctype=r.headers.get('Content-Type','')
+  if 'pdf' in ctype:return _summarize_source('連結',url,_pdf_text(r.content[:10485760])) or '♡ 連結讀到了\nPDF 文字抓不到，可能是掃描檔，傳截圖給我比較準'
+  text=_decode_text(r.content[:2097152])
+  title=''
+  m=re.search(r'<title[^>]*>(.*?)</title>',text,re.I|re.S)
+  if m:title=_xml_text(m.group(1).encode())
+  text=re.sub(r'<(script|style|noscript)[^>]*>.*?</\1>',' ',text,flags=re.I|re.S);text=_xml_text(text.encode())
+  return _summarize_source('連結',title or url,text) or '♡ 連結讀到了\n網頁沒有可抓的文字，可能要登入或內容用圖片呈現'
+ except Exception as e:
+  print('link error',repr(e),flush=True);return '♡ 連結讀不到\n網站可能擋機器人或需要登入，截圖傳給我也可以'
+def webhook_media():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ in ('join','follow'):reply(e.get('replyToken'),WELCOME);continue
+  if typ!='message':continue
+  msg=e.get('message',{}) or {};mtype=msg.get('type');name=_display_name(src)
+  if mtype=='image':
+   _push_msg(key,'♡ 讀圖中\n等等我一下，我看圖片內容');content,ctype=_line_content(msg.get('id',''),8388608)
+   out=_ai_image(content,ctype.split(';')[0] if ctype else 'image/jpeg') or '♡ 圖片讀不到\n可能是圖片太大或 AI 忙碌，再傳一次或截小一點給我'
+   _remember(key,name+'：傳了圖片，內容整理：'+out);_send_result(e.get('replyToken'),key,out);continue
+  if mtype=='file':
+   fname=msg.get('fileName','檔案');_push_msg(key,'♡ 讀檔中\n等等我一下，我解析 '+fname)
+   content,ctype=_line_content(msg.get('id',''))
+   text=_file_text(content,fname) if content else ''
+   out=_summarize_source('檔案',fname,text) if text else '♡ 檔案讀不到文字\n支援 txt、md、csv、json、pdf、docx、xlsx、pptx，掃描 PDF 或其他格式請截圖傳給我'
+   _remember(key,name+'：傳了檔案 '+fname+'，內容整理：'+out);_send_result(e.get('replyToken'),key,out);continue
+  if mtype!='text':continue
+  text=msg.get('text','');clean=re.sub(r'@\S+','',text).strip(' ：:，,。！!？?');_remember(key,name+'：'+text)
+  urls=re.findall(r'https?://[^\s]+',text)
+  link_cmd=any(w in clean for w in ('讀連結','整理連結','看連結','抓連結','讀網頁','整理網頁'))
+  if urls and ((not group) or link_cmd or clean==urls[0]):
+   _push_msg(key,'♡ 讀連結中\n等等我一下，我抓網頁內容');out=_read_link(urls[0].rstrip('，。！？)）]'))
+   _remember(key,'連結整理：'+out);_send_result(e.get('replyToken'),key,out);continue
+  mentionees=(msg.get('mention',{}) or {}).get('mentionees',[]) or []
+  mentioned_self=any(m.get('isSelf') for m in mentionees) or '@共學小幫手' in text or '@小幫手' in text
+  mode=GROUP_MODES.get(CURRENT,'discuss');pending=bool(PENDING_TOPIC.get(key)) and _topic_like(clean)
+  will_reply=(not group) or mode=='chat' or mentioned_self or pending or _is_command(clean)
+  if not will_reply:
+   print('LINE group message',group,'text',text[:80],'reply False',flush=True);continue
+  long_cmd=pending or any(clean==w or clean.startswith(w+' ') for w in LONG_TRIGGERS) or any(w in clean for w in INTENT_PHRASES)
+  if long_cmd and clean not in SHORT_EXACT:
+   word='統整中' if pending or any(w in clean for w in ('統整','分工','目錄','整理','誰做什麼')) else '思考中'
+   _push_msg(key,'♡ '+word+'\n等等我一下，我抓上面內容整理')
+  out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True);_send_result(e.get('replyToken'),key,out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_media
