@@ -97,3 +97,45 @@ if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.environ.get('PORT','
 # 歡迎訊息與 ADHD 說明定版
 HELP=HELP.replace('潤詞記得私訊 不要在群組貼原句','潤詞記得私訊 不要在群組貼原句\n\n✧ 認識 ADHD ✧\n注意力切換 起步困難 思緒跳躍時\n我會先問你 怎麼做對你比較有幫助\n不貼標籤 也不是診斷或治療\n陪跑可以拆小步 一次只做一件事 ♡')
 WELCOME='♡ 我在 ♡\n\n我是共學小幫手 🤍\n陪你們分工、統整、潤詞、記帳、陪跑\n把我邀進群組也能用，潤詞記得私訊我 ✿\n\n✧ 認識 ADHD\n注意力切換、起步困難、思緒跳躍時\n我會先問你：怎麼做對你比較有幫助\n不貼標籤，也不是診斷或治療 ♡\n\n打使用說明看指令\n想使用我們的連結可以在這裡！\n'+SITE
+
+# Gemini 模型修正與潤詞快速回覆
+def ai(prompt):
+ if not GEMINI:return ''
+ for model in ('gemini-3.5-flash-lite','gemini-flash-latest','gemini-3.1-flash-lite'):
+  try:
+   r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'role':'user','parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.7,'maxOutputTokens':900}},timeout=25)
+   print('Gemini model',model,'status',r.status_code,flush=True)
+   if r.status_code!=200:
+    print('Gemini error',r.text[:300],flush=True);continue
+   parts=r.json()['candidates'][0]['content']['parts']
+   out=''.join(p.get('text','') for p in parts).replace('。','').strip()
+   if out:return out
+  except Exception as e:
+   print('Gemini exception',model,repr(e),flush=True)
+ return ''
+_orig_handle=handle
+def reply(tok,text):
+ if not tok or not text:return
+ quick=None
+ if isinstance(text,tuple):text,quick=text
+ msg={'type':'text','text':text[:4900]}
+ if quick:msg['quickReply']={'items':[{'type':'action','action':{'type':'message','label':label,'text':cmd}} for label,cmd in quick]}
+ print('TOKEN present',bool(TOKEN),'len',len(TOKEN),'GEMINI present',bool(GEMINI),flush=True)
+ try:
+  r=requests.post('https://api.line.me/v2/bot/message/reply',headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},json={'replyToken':tok,'messages':[msg]},timeout=10)
+  print('LINE reply status',r.status_code,flush=True)
+ except Exception as e:print('LINE reply error',repr(e),flush=True)
+def handle(text,group=False):
+ t=text.strip()
+ for ver in ('溫和','堅定','正式'):
+  if t.startswith('潤詞'+ver+' '):
+   b=t[len('潤詞'+ver):].strip()
+   out=ai('你是共學小幫手 把原句改成'+ver+'版 只輸出一句 不要標題 不要引號 不要句號 不要符號 原句 '+b)
+   if out:return out.splitlines()[0].strip('「」\"')
+   return {'溫和':'想確認一下，'+b+'可以嗎','堅定':'請今天回我，'+b,'正式':'想確認'+b+'，謝謝你'}[ver]
+ if t.startswith(('潤詞 ','潤詞：','潤詞:')):
+  b=t[2:].strip(' :：')
+  out=ai('你是共學小幫手 幫忙潤詞 給溫和 堅定 正式三版 每版一句 分區塊空行 不要句號 韓系符號少量點綴 最後提醒點下方按鈕選版本 原句 '+b)
+  if not out:out='˖⁺‧₊˚ 潤詞 ˚₊‧⁺˖\n\n溫和 想確認一下，'+b+'可以嗎\n\n堅定 請今天回我，'+b+'\n\n正式 想確認'+b+'，謝謝你'
+  return out+'\n\n♡ 點下方按鈕選版本，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
+ return _orig_handle(text,group)
