@@ -1213,3 +1213,48 @@ def handle(text,group=False):
   text_out=out[0] if isinstance(out,tuple) else out
   return (str(text_out)+'\n\n✿ 點下面按鈕切換',MODE_BUTTONS)
  return out
+
+# 閒聊短回，按鈕只切換時出現
+_prev_push_casual=_push_msg
+def _push_msg(to,payload):
+ text=payload[0] if isinstance(payload,tuple) else payload
+ if GROUP_MODES.get(to,'discuss')=='chat' and CHAT_STYLE.get(to,'casual')!='rigorous' and any(w in str(text) for w in ('讀圖中','思考中')):return
+ return _prev_push_casual(to,payload)
+_prev_ai_image_casual=_ai_image
+def _ai_image(data,mime):
+ key=CURRENT.get('key','private')
+ if GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')!='rigorous':
+  if not GEMINI or not data:return '♡ 看到了'
+  for model in ('gemini-3.5-flash-lite','gemini-flash-latest'):
+   try:
+    r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':'閒聊版看圖，直接自然回1到2句，不要報告、不要列點、不要標題、不要句號，像朋友聊天'},{'inline_data':{'mime_type':mime or 'image/jpeg','data':base64.b64encode(data).decode()}}]}]},timeout=12)
+    if r.status_code==200:
+     parts=r.json().get('candidates',[{}])[0].get('content',{}).get('parts',[]);out=_strip_md(''.join(p.get('text','') for p in parts))
+     if out:return '\n'.join(out.splitlines()[:2])
+   except Exception:pass
+  return '♡ 看到了'
+ return _prev_ai_image_casual(data,mime)
+_prev_casual_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ switch=clean in ('聊天模式','雜七雜八模式','雜七雜八','閒聊版','隨性版','嚴謹版','認真版','討論模式','認真模式')
+ explicit_search=any(clean.startswith(w+' ') or clean.startswith(w+'：') for w in ('查資料','搜尋','查一下','幫我查','找資料','上網查'))
+ if GROUP_MODES.get(key,'discuss')=='chat' and style!='rigorous' and not switch and not explicit_search and clean not in CMD_EXACT and not _is_command(clean):
+  out=ai('你是共學小幫手閒聊版，直接自然短回1到3句，不要報告、不要列點、不要標題、不要來源、不要查戰績、不要句號。依最近對話接話，不編造具體數字或事實，不確定就輕鬆說不確定。\n最近對話:\n'+_context(20)+'\n這一句:'+clean)
+  return '\n'.join(out.splitlines()[:3]) if out else '♡ 我在，繼續說'
+ out=_prev_casual_handle(text,group)
+ if switch and out:
+  text_out=out[0] if isinstance(out,tuple) else out
+  text_out=str(text_out).replace('\n\n✿ 點下面按鈕切換','')
+  return (text_out,MODE_BUTTONS)
+ if isinstance(out,tuple) and out[1]==MODE_BUTTONS:return str(out[0]).replace('\n\n✿ 點下面按鈕切換','')
+ return out
+
+_prev_casual2_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ core=clean in CMD_EXACT or any(clean.startswith(w+' ') for w in ('討論統整','智慧分工','分工','統整','潤詞','記帳','陪跑','拆解','思緒整理','任務進度','查資料','搜尋','幫我查'))
+ if GROUP_MODES.get(key,'discuss')=='chat' and style!='rigorous' and not core:
+  out=ai('閒聊版直接自然短回1到3句，不要報告列點標題來源，不要查戰績，不要編造數字，不要句號。最近對話:\n'+_context(20)+'\n這一句:'+clean)
+  return '\n'.join(out.splitlines()[:3]) if out else '♡ 我在，繼續說'
+ return _prev_casual2_handle(text,group)
