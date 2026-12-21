@@ -1438,3 +1438,37 @@ def handle(text,group=False):
  else:
   out=ai('目前只有討論模式，只用討論模式列點回答，不要提其他模式，不要三版一起。依上一則追問：'+clean+'。列點每點開頭 ✿，不要重複整段，不要 markdown 星號井號句號。上一則:\n'+last+'\n最近對話:\n'+_relevant_context()) or '✿ 先抓上一題重點往下走'
  out=_remove_source_numbers(out);LAST_ANSWER[key]=out;return (out,_followup_buttons(clean,out,key))
+
+# 少符號乾淨排版，按鈕依內容變化
+def _clean_layout(s):
+ s=_remove_source_numbers(s)
+ s=re.sub(r'[♡✧⋆✿˖⁺‧₊˚｡°✩･ﾟ]+','',s)
+ lines=[]
+ for line in s.splitlines():
+  line=line.strip(' \t-•')
+  if line:lines.append(line)
+  elif lines and lines[-1]!='':lines.append('')
+ return '\n'.join(lines).strip()
+def _followup_buttons(clean,out,key):
+ s=str(out);c=str(clean)
+ if any(w in s+c for w in ('裝備分配','戰棋','陣容','大數據')):labels=['裝備優化','陣容優化','附來源','簡單講']
+ elif any(w in s for w in ('大概目錄','先確認題目')):labels=['確認目錄','修改目錄','討論統整','下一步']
+ elif any(w in s for w in ('確認分工','分工')):labels=['確認分工','修改分工','任務進度','下一步']
+ elif any(w in s for w in ('共識','待決')):labels=['智慧分工','報告目錄','簡單講','下一步']
+ elif any(w in s for w in ('結論','證據')):labels=['附來源','簡單講','再詳細一點','反例呢']
+ elif any(w in s+c for w in ('記帳','金額','代墊')):labels=['再算一次','誰給誰','簡單講','下一步']
+ elif any(w in s+c for w in ('進度','卡住','陪跑')):labels=['下一步','我完成了','我卡住了','簡單講']
+ elif GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')!='rigorous':labels=['繼續聊','換話題','簡單講','討論模式']
+ else:labels=['簡單講','再詳細一點','舉例','下一步']
+ return [(x,x) for x in labels]
+_prev_clean_layout_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ out=_prev_clean_layout_handle(text,group)
+ if not out:return out
+ if isinstance(out,tuple):
+  text_out=_clean_layout(out[0]);buttons=out[1]
+  if buttons==MODE_BUTTONS:return (text_out,buttons)
+  if any(label in ('溫和版','堅定版','正式版') for label,_ in buttons):return (text_out,buttons)
+  return (text_out,_followup_buttons(clean,text_out,key))
+ text_out=_clean_layout(out);return (text_out,_followup_buttons(clean,text_out,key))
