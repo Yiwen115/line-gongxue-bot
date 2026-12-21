@@ -495,3 +495,26 @@ def webhook_group():
    text=e['message'].get('text','');_remember(key,text);out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True);reply(e.get('replyToken'),out)
  return jsonify(ok=True)
 app.view_functions['webhook']=webhook_group
+
+# 簡潔版使用說明
+HELP='''♡ 共學小幫手
+
+✧ 核心流程
+討論統整→報告目錄→工作量分析→智慧分工→確認修改→任務拆解→進度陪跑
+
+✿ 六格選單
+討論統整｜智慧分工｜任務進度
+思緒整理｜友善潤詞｜認識共學
+
+⋆ 自然說就可以
+幫我整理討論、目錄怎麼排、誰做什麼
+我擅長簡報、我沒空、我完成了、我卡住了
+群組先自然討論，再打討論統整或智慧分工，我會抓脈絡整理
+潤詞請私訊，選版只回一句方便複製
+
+♡ 認識 ADHD
+注意力切換、起步困難、思緒跳躍時，先問怎麼做比較有幫助
+不貼標籤，不是診斷或治療
+
+✧ 網站
+'''+SITE
