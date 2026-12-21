@@ -736,3 +736,55 @@ def webhook_thinking():
    _send_result(e.get('replyToken'),key,out)
  return jsonify(ok=True)
 app.view_functions['webhook']=webhook_thinking
+
+# LINE mention 真標記組員
+MEMBERS={}
+_prev_display_name=_display_name
+def _display_name(src):
+ name=_prev_display_name(src);uid=src.get('userId')
+ if uid and name and name!='組員':MEMBERS.setdefault(CURRENT.get('key','private'),{})[name]=uid
+ return name
+def _mention_obj(text,quick,to):
+ text=str(text).replace('{','').replace('}','')[:4900]
+ members=MEMBERS.get(to,{})
+ subs={};used={}
+ for name,uid in sorted(members.items(),key=lambda x:-len(x[0])):
+  if not name or name not in text:continue
+  ph='m'+str(len(subs)+1);subs[ph]={'type':'mention','mentionee':{'type':'user','userId':uid}};used[name]=ph
+  text=text.replace('@'+name,'{'+ph+'}').replace(name,'{'+ph+'}')
+ if subs:msg={'type':'textV2','text':text,'substitution':subs}
+ else:msg={'type':'text','text':text}
+ if quick:msg['quickReply']={'items':[{'type':'action','action':{'type':'message','label':label,'text':value}} for label,value in quick]}
+ return msg
+def _reply_obj(tok,msg):
+ if not TOKEN or not tok:return
+ try:
+  r=requests.post('https://api.line.me/v2/bot/message/reply',headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},json={'replyToken':tok,'messages':[msg]},timeout=8)
+  print('LINE reply status',r.status_code,r.text[:200],flush=True)
+ except Exception as e:print('LINE reply error',repr(e),flush=True)
+def _push_obj(to,msg):
+ if not TOKEN or not to:return
+ try:
+  r=requests.post('https://api.line.me/v2/bot/message/push',headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},json={'to':to,'messages':[msg]},timeout=8)
+  print('LINE push status',r.status_code,r.text[:200],flush=True)
+ except Exception as e:print('LINE push error',repr(e),flush=True)
+def _send_result(tok,to,out):
+ if not out:return
+ text,quick=(out if isinstance(out,tuple) else (out,None))
+ parts=_chunks(text)
+ if len(parts)==1:_reply_obj(tok,_mention_obj(parts[0],quick,to));return
+ _reply_obj(tok,_mention_obj(parts[0],None,to))
+ for i,part in enumerate(parts[1:],1):
+  time.sleep(0.8);_push_obj(to,_mention_obj(part,quick if i==len(parts)-1 else None,to))
+def _topic_outline_assign(topic_input,group):
+ ctx=_context(60);st=_state()
+ prompt=('你是共學小幫手，現在分工。抓上面對話，順序固定：先要題目或確認題目，再給大概目錄，最後依目錄分工。'
+ '題目不清楚就直接問請給我題目，不要編造。目錄只抓上面討論範圍，3到5項，每項一句具體工作。'
+ '分工依討論範圍分：誰講哪個問題最多，就多給誰那個問題；例如 A 講問題1最多，就讓 A 主要負責問題1，不要平均亂分，也不要把沒講的人硬塞。'
+ '分工每一行開頭必須寫 @說話者名字，名字要完全照上面對話的說話者名字，不要改名，不要加其他稱呼，系統會把 @名字 轉成真標記。看不出誰講哪塊就寫待確認，不要假標記。提出想法不等於接受分工，請大家確認或修改。'
+ '全文最多12行，不要 markdown，不要星號，不要井號，不要句號，不要顏文字。格式：♡ 題目、✧ 大概目錄、⋆ 分工、✿ 回我。最後提醒直接回題目，或回確認分工。'
+ '\n本次輸入:'+str(topic_input or '')+'\n上面對話:\n'+ctx)
+ out=_strip_md(ai(prompt))
+ if out:
+  st['outline']=out;st['assignments']=out;st['confirmed']=False;st['stage']='待確認題目與分工';_save_state();return out
+ return '♡ 題目\n請給我題目，我抓上面內容整理\n\n✧ 大概目錄\n依上面討論範圍排3到5項\n\n⋆ 分工\n誰講哪個問題最多，就多負責那一塊\n\n✿ 回我\n直接回題目就可以'
