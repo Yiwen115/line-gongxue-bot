@@ -2,7 +2,8 @@ import os, re, random, requests
 from flask import Flask, request, jsonify
 app=Flask(__name__)
 TOKEN=os.environ.get('LINE_CHANNEL_ACCESS_TOKEN','').strip()
-print('TOKEN present',bool(TOKEN),'len',len(TOKEN),flush=True)
+GEMINI=os.environ.get('GEMINI_API_KEY','').strip()
+print('TOKEN len',len(TOKEN),'GEMINI present',bool(GEMINI),flush=True)
 SITE='https://yiwen115.github.io/ai-study-team/'
 HELP='''˖⁺‧₊˚ ♡ 共學小幫手 ♡ ˚₊‧⁺˖
 小組一起做事用的 ･ﾟ✿
@@ -20,33 +21,31 @@ HELP='''˖⁺‧₊˚ ♡ 共學小幫手 ♡ ˚₊‧⁺˖
 ✧ 網站 ✧
 '''+SITE+'''
 
-⋆｡°✩ 常用指令 ✩°｡⋆
-指令放最前面就好
-
 ♡ 分工
 例 分工 報告 小明整理 小華簡報
 
 ✿ 統整
-例 統整 腦袋很亂 還沒做簡報
+例 統整 腦袋很亂
 
 ˖⁺‧₊˚ 潤詞
 例 潤詞 你到底好了沒
 
-✧ 記帳
-例 記帳 午餐120 飲料50
-
-⋆｡°✩ 陪跑
-例 陪跑 讀英文20分鐘
-
-♡ 認識
-打認識 我會問你三件事
-
-✿ 拆解 情境練習 知識檢核
-進度 投票 抽籤 抽運勢 聊天 網站
-
-私訊可以慢慢聊 ♡'''
+✧ 記帳 陪跑 認識 拆解
+情境練習 知識檢核
+進度 投票 抽籤 抽運勢 聊天 網站'''
 WELCOME='˖⁺‧₊˚ ♡ 嗨 我是共學小幫手 ♡ ˚₊‧⁺˖\n\n'+HELP
 CMDS=('分工','統整','潤詞','記帳','陪跑','認識','拆解','情境練習','知識檢核','進度','投票','抽籤','抽運勢','聊天')
+def ai(prompt):
+    if not GEMINI: return None
+    try:
+        url='https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent'
+        r=requests.post(url,headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'maxOutputTokens':600,'temperature':0.7}},timeout=25)
+        print('Gemini status',r.status_code,flush=True)
+        if r.status_code!=200: return None
+        txt=r.json()['candidates'][0]['content']['parts'][0]['text'].strip()
+        return txt.replace('。','') if txt else None
+    except Exception as e:
+        print('Gemini error',repr(e),flush=True); return None
 def reply(tok,text):
     if not TOKEN or not tok or not text: return
     try:
@@ -56,29 +55,33 @@ def reply(tok,text):
 def handle(text,group=False):
     t=text.strip()
     if t.lower() in ('使用說明','幫助','指令','開始','選單','help','說明'): return HELP
-    if t in ('網站','開網站','共學網站') or t.startswith(('網站 ','開網站','共學網站')): return '˖⁺‧₊˚ ♡ 共學網站 ♡ ˚₊‧⁺˖\n\n'+SITE+'\n\n點開就能用 ･ﾟ✿'
+    if t in ('網站','開網站','共學網站') or t.startswith(('網站 ','開網站','共學網站')): return '˖⁺‧₊˚ ♡ 共學網站 ♡ ˚₊‧⁺˖\n\n'+SITE
     for cmd in CMDS:
         if t==cmd or t.startswith((cmd+' ',cmd+'：',cmd+':')):
             b=t[len(cmd):].strip(' :：')
+            if cmd in ('潤詞','聊天','統整','分工','拆解') and b:
+                prompts={'潤詞':'你是共學小幫手 幫忙潤詞 給溫和 堅定 正式三版 分區塊空行 不要句號 韓系符號少量點綴 原句 '+b,'聊天':'你是共學小幫手 像朋友聊天回覆 不要太AI 不要句號 韓系符號少量 內容 '+b,'統整':'你是共學小幫手 把思緒分成任務 期限 情緒 下一步 分區塊空行 不要句號 內容 '+b,'分工':'你是共學小幫手 依任務與優勢建議分工 列今日清單 分區塊空行 不要句號 內容 '+b,'拆解':'你是共學小幫手 把任務拆成15分鐘小步 分區塊空行 不要句號 內容 '+b}
+                out=ai(prompts[cmd])
+                if out: return out
             if cmd=='認識': return '♡ 認識一下 ♡\n\n1 你擅長什麼\n2 通常什麼時候有空\n3 最怕遇到什麼'
             if cmd=='抽運勢': return '⋆｡°✩ 今日運勢 ✩°｡⋆\n\n'+random.choice(['大吉 適合開始','中吉 穩穩來','小吉 先做小事','平 整理一下','吉 找夥伴聊聊'])
-            if not b: return '✧ '+cmd+' ✧\n\n後面加一點內容\n例 '+cmd+' 你的內容'
-            if cmd=='分工': return '♡ 分工建議 ♡\n\n'+b+'\n\n找資料 細心的人\n整理內容 邏輯清楚的人\n做簡報 排版好看的人\n上台說話 表達順的人\n\n今天先做\n□ 確認主題\n□ 誰負責什麼\n□ 什麼時候交\n□ 晚上回進度'
-            if cmd=='統整': return '✿ 幫你整理好了 ✿\n\n要做的事\n'+b+'\n\n下一步\n先挑最小的一步 15分鐘做完'
-            if cmd=='潤詞': return '˖⁺‧₊˚ 潤詞 ˚₊‧⁺˖\n\n溫和一點\n想跟你確認一下 '+b+' 可以嗎\n\n堅定一點\n我需要你今天回我 '+b+'\n\n正式一點\n想確認以下事項 '+b+' 謝謝你'
+            if not b: return '✧ '+cmd+' ✧\n\n後面加一點內容'
+            if cmd=='分工': return '♡ 分工建議 ♡\n\n'+b+'\n\n找資料 細心的人\n整理 邏輯清楚的人\n簡報 排版好看的人\n報告 表達順的人'
+            if cmd=='統整': return '✿ 統整 ✿\n\n'+b+'\n\n下一步 先做15分鐘小步'
+            if cmd=='潤詞': return '˖⁺‧₊˚ 潤詞 ˚₊‧⁺˖\n\n溫和 想確認一下 '+b+' 可以嗎\n堅定 請今天回我 '+b+'\n正式 想確認 '+b+' 謝謝你'
             if cmd=='記帳':
                 ns=[float(x) for x in re.findall(r'\d+(?:\.\d+)?',b)]
                 return '✧ 記帳 ✧\n\n'+b+'\n\n總共 '+format(sum(ns),'g')+' 元'
-            if cmd=='陪跑': return '⋆｡°✩ 陪跑 ✩°｡⋆\n\n目標 '+b+'\n\n先做5到15分鐘 只做開頭'
-            if cmd=='拆解': return '✿ 拆解 ✿\n\n'+b+'\n\n1 定義完成\n2 列材料\n3 切15分鐘\n4 先做一步'
-            if cmd=='情境練習': return '˖⁺‧₊˚ 情境練習 ˚₊‧⁺˖\n\n'+b+'\n\n你先說1分鐘開場'
-            if cmd=='知識檢核': return '✧ 知識檢核 ✧\n\n'+b+'\n\n1 核心概念\n2 舉例\n3 常見錯誤'
+            if cmd=='陪跑': return '⋆｡°✩ 陪跑 ✩°｡⋆\n\n'+b+'\n\n先做5到15分鐘'
+            if cmd=='拆解': return '✿ 拆解 ✿\n\n'+b+'\n\n切成15分鐘小步'
+            if cmd=='情境練習': return '˖⁺‧₊˚ 情境練習 ˚₊‧⁺˖\n\n'+b
+            if cmd=='知識檢核': return '✧ 知識檢核 ✧\n\n'+b
             if cmd=='進度': return '♡ 收到進度 ♡\n\n'+b
             if cmd=='投票': return '⋆｡°✩ 投票 ✩°｡⋆\n\n'+b
             if cmd=='抽籤':
-                n=b.replace('、',' ').split(); return '✿ 抽籤結果 ✿\n\n'+(random.choice(n) if n else b)
-            return '♡ 聊天 ♡\n\n'+b+'\n\n我在 聽你說'
-    return None if group else '♡ 我在 ♡\n\n打使用說明看指令\n打網站開共學網站\n'+SITE
+                n=b.replace('、',' ').split(); return '✿ 抽籤 ✿\n\n'+(random.choice(n) if n else b)
+            return '♡ 聊天 ♡\n\n'+b
+    return None if group else '♡ 我在 ♡\n\n打使用說明看指令\n'+SITE
 @app.get('/')
 def index(): return 'line-gongxue-bot OK'
 @app.post('/webhook')
