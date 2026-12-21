@@ -1472,3 +1472,43 @@ def handle(text,group=False):
   if any(label in ('溫和版','堅定版','正式版') for label,_ in buttons):return (text_out,buttons)
   return (text_out,_followup_buttons(clean,text_out,key))
  text_out=_clean_layout(out);return (text_out,_followup_buttons(clean,text_out,key))
+
+# 全部移除來源字眼與段落，有問才附連結
+def _strip_source_wording(s,want_links=False):
+ s=_clean_layout(s)
+ if want_links:
+  s=re.sub(r'(?m)^.*來源.*$','',s)
+  s=re.sub(r'來源','',s)
+  return re.sub(r'\n{3,}','\n\n',s).strip()
+ for mark in ('\n來源\n','\n來源連結\n','\n附來源\n'):
+  if mark in s:s=s.split(mark,1)[0]
+ lines=[]
+ for line in s.splitlines():
+  if '來源' in line:continue
+  if re.match(r'^https?://',line.strip()):continue
+  lines.append(line)
+ return re.sub(r'\n{3,}','\n\n','\n'.join(lines)).strip()
+_prev_no_source_word_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ want=any(w in clean for w in ('來源','連結','出處','附上','網址'))
+ out=_prev_no_source_word_handle(text,group)
+ if not out:return out
+ if isinstance(out,tuple):
+  buttons=[('連結','連結') if label=='附來源' else (label,value) for label,value in out[1]]
+  return (_strip_source_wording(out[0],want),buttons)
+ return _strip_source_wording(out,want)
+
+# 模式鎖定不亂跳
+_prev_sync_state_mode=_sync_state
+def _sync_state(key):
+ _prev_sync_state_mode(key)
+ try:
+  st=_state()
+  if st.get('mode') in ('chat','discuss'):GROUP_MODES[key]=st['mode']
+  if st.get('chat_style') in ('casual','rigorous'):CHAT_STYLE[key]=st['chat_style']
+ except Exception:pass
+_prev_mode_lock_handle=handle
+def handle(text,group=False):
+ key=CURRENT.get('key','group' if group else 'private');_sync_state(key)
+ return _prev_mode_lock_handle(text,group)
