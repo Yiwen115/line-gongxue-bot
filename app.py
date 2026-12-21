@@ -1691,3 +1691,39 @@ def handle(text,group=False):
   try:return _prev_segment_handle(text,group)
   finally:FORCE_SEGMENT['on']=False
  return _prev_segment_handle(text,group)
+
+# 保留上一段討論記憶
+def _archive_segment(key):
+ seg=_segment_state(key);st=_state()
+ if seg['messages']:
+  st['previous_discussion_messages']=list(seg['messages'])
+  st['previous_discussion']={'outline':st.get('outline',''),'assignments':st.get('assignments',''),'tasks':st.get('tasks',''),'progress':st.get('progress',''),'stage':st.get('stage',''),'confirmed':st.get('confirmed',False)}
+  _save_state()
+_prev_memory_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');seg=_segment_state(key);st=_state()
+ recall=any(w in clean for w in ('繼續上次討論','接上一版','看上次統整','上次統整','上次目錄','上次分工','上一段討論','叫回上一段'))
+ if recall:
+  prev=list(st.get('previous_discussion_messages',[]));snap=st.get('previous_discussion',{}) or {}
+  if not prev and not snap:
+   out='目前沒有保存的上一段討論。'
+   return (out,_followup_buttons(clean,out,key))
+  GROUP_MODES[key]='discuss';st['mode']='discuss'
+  seg['active']=True;seg['messages']=(prev+seg['messages'])[-120:]
+  for field in ('outline','assignments','tasks','progress','stage','confirmed'):
+   if snap.get(field) not in ('',None):st[field]=snap[field]
+  _save_segment(key);_save_state()
+  parts=['已接回上一段討論，之後會在這一段繼續累積。']
+  if snap.get('outline'):parts.append('上次目錄\n'+str(snap['outline']))
+  if snap.get('assignments'):parts.append('上次分工\n'+str(snap['assignments']))
+  if snap.get('tasks'):parts.append('任務\n'+str(snap['tasks']))
+  if snap.get('progress'):parts.append('進度\n'+str(snap['progress']))
+  if len(parts)==1:parts.append('上一段訊息已叫回，可以直接打討論統整、智慧分工或任務進度。')
+  out='\n\n'.join(parts)
+  return (out,_followup_buttons(clean,out,key))
+ if clean in ('討論模式','認真模式'):
+  _archive_segment(key)
+ elif any(w in clean for w in ('聊天模式','雜七雜八模式','雜七雜八','亂聊模式','閒聊版','隨性版','嚴謹版','認真版')):
+  _archive_segment(key)
+ return _prev_memory_handle(text,group)
+CMD_EXACT.update({'繼續上次討論','接上一版','看上次統整','上次統整','上次目錄','上次分工'})
