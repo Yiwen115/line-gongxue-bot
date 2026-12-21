@@ -573,3 +573,27 @@ class _GroupModes(dict):
  def get(self,k,d=None):return super().get(self._k(k),d)
 GROUP_MODES=_GroupModes()
 context_text=lambda key=None:_context(60)
+
+# 討論模式群組只保存不插嘴
+_prev_quiet_handle=handle
+QUIET_TRIGGERS=('使用說明','幫助','指令','選單','help','討論統整','智慧分工','任務進度','思緒整理','友善潤詞','認識共學','報告目錄','工作量分析','確認分工','修改分工','合作工作區','資源連結','認識ADHD','友善翻譯','情境練習','知識檢核','開網站','共學網站','網站','分工','統整','潤詞','記帳','陪跑','認識','拆解','聊天','進度','任務','投票','抽籤','抽運勢','幫我整理','整理一下','整理討論','目錄怎麼排','誰做什麼','分一下工','腦袋很亂','思緒很亂','我擅長','我可以做','我沒空','我有空','我負責','換我做','我改做','我完成了','我卡住了','卡關','陪我做','溫和版','堅定版','正式版','聊天模式','雜七雜八模式','討論模式','亂聊模式','認真模式')
+QUIET_EXACT=('確認','我確認','可以','好','OK','ok','開始','說明')
+def handle(text,group=False):
+ if not group:return _prev_quiet_handle(text,group)
+ t=str(text or '').strip()
+ mode=GROUP_MODES.get(CURRENT,'discuss')
+ if mode=='chat':return _prev_quiet_handle(text,group)
+ clean=re.sub(r'@\S+','',t).strip(' ：:，,。！!？?')
+ if '@' in t or clean in QUIET_EXACT or any(w in clean for w in QUIET_TRIGGERS):return _prev_quiet_handle(text,group)
+ return None
+
+_prev_mode_text_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?')
+ if clean in ('討論模式','認真模式'):
+  GROUP_MODES[CURRENT]='discuss';MODES['group' if group else 'private']='討論'
+  return '✧ 討論模式\n\n平常我只保存討論不插嘴\n打指令或 @我 才回覆，幫你們統整和分工 ♡'
+ if clean in ('聊天模式','雜七雜八模式','雜七雜八','亂聊模式'):
+  GROUP_MODES[CURRENT]='chat';MODES['group' if group else 'private']='雜七雜八'
+  return '♡ 聊天模式開了\n\n每句我都會陪你們亂聊 ✿\n想認真做事再打討論模式'
+ return _prev_mode_text_handle(text,group)
