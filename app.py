@@ -1041,3 +1041,36 @@ def handle(text,group=False):
  clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?')
  if clean in ('討論統整','統整') or clean.startswith(('討論統整 ','統整 ','幫我整理','整理一下','整理討論')):return _summary_bullets(clean)
  return _prev_bullet_handle(text,group)
+
+# 模式、組員、目錄狀態持久保存，部署重啟不遺失
+_prev_remember_persist=_remember
+def _sync_state(key):
+ try:
+  st=_state()
+  if st.get('mode') in ('chat','discuss'):GROUP_MODES[key]=st['mode']
+  if isinstance(st.get('members'),dict):MEMBERS.setdefault(key,{}).update(st['members'])
+  if st.get('stage')=='待確認目錄' and st.get('outline'):PENDING_OUTLINE[key]=st['outline'];PENDING_TOPIC[key]=True
+ except Exception as e:print('state sync error',repr(e),flush=True)
+def _remember(key,text):
+ _sync_state(key);_prev_remember_persist(key,text)
+_prev_display_persist=_display_name
+def _display_name(src):
+ name=_prev_display_persist(src);key=CURRENT.get('key','private')
+ try:
+  st=_state();st['members']=MEMBERS.get(key,{});_save_state()
+ except Exception:pass
+ return name
+_prev_persist_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');_sync_state(key);st=_state()
+ if any(w in clean for w in ('聊天模式','雜七雜八模式','雜七雜八','亂聊模式')) and not any(w in clean for w in ('關閉','不要','切回')):
+  GROUP_MODES[key]='chat';st['mode']='chat';MODES['group' if group else 'private']='雜七雜八';_save_state()
+  return '♡ 聊天模式開了\n\n每句我都會陪你們亂聊 ✿\n想認真做事再打討論模式'
+ if any(w in clean for w in ('討論模式','認真模式','關閉聊天','關閉雜七雜八')):
+  GROUP_MODES[key]='discuss';st['mode']='discuss';MODES['group' if group else 'private']='討論';_save_state()
+  return '✧ 討論模式\n\n平常我只保存討論不插嘴\n打指令或 @我 才回覆，幫你們統整和分工 ♡'
+ if clean in ('你還在嗎','還在嗎','在嗎','你在嗎','還活著嗎','機器人還在嗎'):
+  mode='聊天模式' if GROUP_MODES.get(key,'discuss')=='chat' else '討論模式'
+  return '♡ 我在\n\n現在是'+mode+' ✿'
+ return _prev_persist_handle(text,group)
+CMD_EXACT.update({'你還在嗎','還在嗎','在嗎','你在嗎','確認目錄','目錄確認','讀連結','整理連結'})
