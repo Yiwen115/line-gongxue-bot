@@ -1422,3 +1422,19 @@ def handle(text,group=False):
  out=_prev_no_source_num_handle(text,group)
  if isinstance(out,tuple):return (_remove_source_numbers(out[0]),out[1])
  return _remove_source_numbers(out) if out else out
+
+# 追問只回目前模式
+_prev_current_mode_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private')
+ if clean not in FOLLOWUPS:return _prev_current_mode_handle(text,group)
+ last=LAST_ANSWER.get(key,'');mode=GROUP_MODES.get(key,'discuss');style=CHAT_STYLE.get(key,_state().get('chat_style','casual'))
+ if clean=='換話題':out='♡ 好，換一個\n✿ 你想聊吃的、遊戲，還是最近煩的事'
+ elif mode=='chat' and style=='rigorous':
+  out=ai('目前只有嚴謹版，只用嚴謹版回答，不要提其他模式，不要三版一起。依上一則回答追問：'+clean+'。乾淨分段結論、證據、注意，來源編號不要寫，來源有問才附。不要重複整段，不要 markdown 星號井號句號。上一則:\n'+last+'\n最近對話:\n'+_context(30)) or '✧ 結論\n✿ 先抓上一題重點往下看'
+ elif mode=='chat':
+  out=ai('目前只有閒聊版，只用閒聊版短回1到3句，不要提其他模式，不要三版一起，不要報告列點標題來源，不要句號。依上一則追問：'+clean+'。上一則:\n'+last+'\n最近對話:\n'+_context(20)) or '♡ 簡單說就是先抓重點就好'
+  out='\n'.join(out.splitlines()[:3])
+ else:
+  out=ai('目前只有討論模式，只用討論模式列點回答，不要提其他模式，不要三版一起。依上一則追問：'+clean+'。列點每點開頭 ✿，不要重複整段，不要 markdown 星號井號句號。上一則:\n'+last+'\n最近對話:\n'+_relevant_context()) or '✿ 先抓上一題重點往下走'
+ out=_remove_source_numbers(out);LAST_ANSWER[key]=out;return (out,_followup_buttons(clean,out,key))
