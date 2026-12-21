@@ -1566,3 +1566,23 @@ def handle(text,group=False):
  else:
   lines=lines[:12]
  return ('\n'.join(lines).strip(),buttons)
+
+# 嚴謹版正常正式平衡
+_prev_ai_rigorous_balance=ai
+def ai(prompt):
+ key=CURRENT.get('key','private')
+ try:_sync_state(key)
+ except Exception:pass
+ if GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous':
+  prompt=str(prompt)+'\n最終語氣規則優先於前面長度規則：正常正式一點就好，禮貌清楚，不挑釁、不反問、不吐槽、不耍寶；不硬短，依問題給足夠說明；不長篇，一般最多8行，裝備或查證最多14行；沒事自然短回，需要時分段'
+ return _prev_ai_rigorous_balance(prompt)
+_prev_rigorous_balance_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');_sync_state(key)
+ rigorous=GROUP_MODES.get(key,'discuss')=='chat' and CHAT_STYLE.get(key,'casual')=='rigorous'
+ out=_prev_rigorous_balance_handle(text,group)
+ if not rigorous or not out:return out
+ text_out=str(out[0] if isinstance(out,tuple) else out);buttons=out[1] if isinstance(out,tuple) else _followup_buttons(clean,text_out,key)
+ lines=[x.strip() for x in text_out.splitlines() if x.strip()]
+ limit=14 if any(w in clean+text_out for w in ('大數據','裝備','陣容','查資料')) else 10
+ return ('\n'.join(lines[:limit]).strip(),buttons)
