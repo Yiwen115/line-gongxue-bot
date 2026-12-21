@@ -681,3 +681,58 @@ def _topic_outline_assign(topic_input,group):
  if out:
   st['outline']=out;st['assignments']=out;st['confirmed']=False;st['stage']='待確認題目與分工';_save_state();return out
  return '♡ 題目\n請給我題目，我抓上面內容整理\n\n✧ 大概目錄\n依上面討論範圍排3到5項\n\n⋆ 分工\n誰講哪個問題最多，就多負責那一塊\n\n✿ 回我\n直接回題目就可以'
+
+# 長回覆先推思考中或統整中，再慢慢推結果
+import time
+def _push_msg(to,payload):
+ if not TOKEN or not to:return
+ text,quick=(payload if isinstance(payload,tuple) else (payload,None))
+ msg={'type':'text','text':str(text)[:4900]}
+ if quick:msg['quickReply']={'items':[{'type':'action','action':{'type':'message','label':label,'text':value}} for label,value in quick]}
+ try:
+  r=requests.post('https://api.line.me/v2/bot/message/push',headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},json={'to':to,'messages':[msg]},timeout=8)
+  print('LINE push status',r.status_code,r.text[:160],flush=True)
+ except Exception as e:print('LINE push error',repr(e),flush=True)
+def _chunks(s,size=650):
+ parts=[];cur=''
+ for para in str(s).split('\n\n'):
+  if len(cur)+len(para)+2<=size:cur=(cur+'\n\n'+para).strip()
+  else:
+   if cur:parts.append(cur)
+   while len(para)>size:parts.append(para[:size]);para=para[size:]
+   cur=para
+ if cur:parts.append(cur)
+ return parts or [str(s)]
+def _send_result(tok,to,out):
+ if not out:return
+ text,quick=(out if isinstance(out,tuple) else (out,None))
+ parts=_chunks(text)
+ if len(parts)==1:reply(tok,(parts[0],quick) if quick else parts[0]);return
+ reply(tok,parts[0])
+ for i,part in enumerate(parts[1:],1):
+  time.sleep(0.8)
+  _push_msg(to,(part,quick) if quick and i==len(parts)-1 else part)
+LONG_TRIGGERS=('討論統整','智慧分工','任務進度','思緒整理','友善潤詞','報告目錄','工作量分析','確認分工','修改分工','合作工作區','情境練習','知識檢核','分工','統整','潤詞','友善翻譯','記帳','陪跑','拆解','聊天','進度','任務','誰做什麼','幫我整理','整理一下','目錄怎麼排','我卡住了','卡關','陪我做')
+SHORT_EXACT=('使用說明','幫助','指令','開始','選單','help','說明','網站','開網站','共學網站','討論模式','聊天模式','雜七雜八模式','溫和版','堅定版','正式版','認識共學','認識ADHD','資源連結')
+def webhook_thinking():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private')
+  CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ=='join':reply(e.get('replyToken'),WELCOME)
+  elif typ=='follow':reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');clean=re.sub(r'@\S+','',text).strip(' ：:，,。！!？?')
+   name=_display_name(src);_remember(key,name+'：'+text)
+   pending=bool(globals().get('PENDING_TOPIC',{}).get(key))
+   will_reply=(not group) or GROUP_MODES.get(CURRENT,'discuss')=='chat' or '@' in text or pending or clean in QUIET_EXACT or any(w in clean for w in QUIET_TRIGGERS)
+   long_reply=will_reply and clean not in SHORT_EXACT and (pending or any(w in clean for w in LONG_TRIGGERS) or (not group and len(clean)>8) or GROUP_MODES.get(CURRENT,'discuss')=='chat')
+   if long_reply:
+    word='統整中' if any(w in clean for w in ('統整','分工','目錄','整理','誰做什麼')) or pending else '思考中'
+    _push_msg(key,'♡ '+word+'\n等等我一下，我抓上面內容整理')
+   out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True)
+   _send_result(e.get('replyToken'),key,out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_thinking
