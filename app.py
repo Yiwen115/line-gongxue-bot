@@ -139,3 +139,25 @@ def handle(text,group=False):
   if not out:out='˖⁺‧₊˚ 潤詞 ˚₊‧⁺˖\n\n溫和 想確認一下，'+b+'可以嗎\n\n堅定 請今天回我，'+b+'\n\n正式 想確認'+b+'，謝謝你'
   return out+'\n\n♡ 點下方按鈕選版本，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
  return _orig_handle(text,group)
+
+# 聊天定位與模式切換
+HELP=HELP.replace('進度 投票 抽籤 抽運勢 聊天 網站','進度 投票 抽籤 抽運勢 網站\n\n♡ 聊天是討論用 ♡\n例 聊天 我們要選哪個主題\n我會參與討論 提出意見 統整共識\n預設討論模式 不聊雜七雜八\n私訊討論也可以直接打內容\n想閒聊先打 雜七雜八模式\n切回來打 討論模式')
+MODES={'private':'討論','group':'討論'}
+_prev_handle=handle
+def _chat_reply(b,group):
+ mode=MODES['group' if group else 'private']
+ if mode=='雜七雜八':
+  out=ai('你是共學小幫手 現在是雜七雜八模式 可以像朋友閒聊 不要太AI 不要句號 韓系符號少量 內容 '+b)
+  return (out or '♡ 雜七雜八模式 ♡\n\n'+b+'\n\n我有在聽，繼續說'),[('討論模式','討論模式'),('雜七雜八模式','雜七雜八模式')]
+ out=ai('你是共學小幫手 聊天功能只負責參與小組討論 提出意見 統整共識與待確認 不閒聊雜七雜八 若內容偏離就溫和拉回主題並問要討論什麼 回覆分區塊 我的看法 統整 下一步 空行 不要句號 韓系符號少量 討論內容 '+b)
+ return (out or '♡ 討論統整 ♡\n\n我的看法 先抓一個方向試試\n\n統整 '+b+'\n\n下一步 大家補一句同意或不同意'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+def handle(text,group=False):
+ t=text.strip();key='group' if group else 'private'
+ if t in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式'):
+  MODES[key]='雜七雜八';return '♡ 雜七雜八模式開啟 ♡\n\n現在聊天可以閒聊\n想切回來打 討論模式',[('討論模式','討論模式')]
+ if t in ('討論模式','回到討論模式','關閉雜七雜八模式'):
+  MODES[key]='討論';return '♡ 討論模式 ♡\n\n聊天會參與討論 提出意見 統整共識\n不聊雜七雜八',[('雜七雜八模式','雜七雜八模式')]
+ if t=='聊天':return '♡ 聊天是討論用 ♡\n\n例 聊天 我們要選哪個主題\n預設討論模式\n想閒聊先打 雜七雜八模式',[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if t.startswith(('聊天 ','聊天：','聊天:')):return _chat_reply(t[2:].strip(' :：'),group)
+ if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat_reply(t,group)
+ return _prev_handle(text,group)
