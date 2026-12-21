@@ -538,3 +538,38 @@ def handle(text,group=False):
  if t in ('情境練習','知識檢核','拆解','陪跑','進度','任務','任務清單','任務進度'):return _prev12_handle(t+' '+ctx,group)
  if t in ('認識','認識共學','認識ADHD','資源連結','合作工作區','思緒整理','討論統整','智慧分工','報告目錄','工作量分析','分工','統整'):return _prev12_handle(t,group)
  return _prev12_handle(text,group)
+
+GROUP_MODES={}
+_prev_group_reply_handle=handle
+def handle(text,group=False):
+ t=str(text or '').strip()
+ clean=re.sub(r'@\S+','',t).strip(' ：:，,。！!？?')
+ key=globals().get('CURRENT','group' if group else 'private')
+ if clean in ('聊天模式','雜七雜八模式','雜七雜八','亂聊模式'):
+  GROUP_MODES[key]='chat';MODES['group' if group else 'private']='雜七雜八'
+  return '♡ 聊天模式開了\n\n想聊什麼就聊什麼，我陪你們亂聊 ✿\n想認真做事再打討論模式'
+ if clean in ('討論模式','認真模式'):
+  GROUP_MODES[key]='discuss';MODES['group' if group else 'private']='討論'
+  return '✧ 討論模式\n\n我會參與討論、提出意見、幫忙統整和分工 ♡'
+ out=_prev_group_reply_handle(text,group)
+ if out:return out
+ if not t:return None
+ mode=GROUP_MODES.get(key,'discuss')
+ ctx=context_text(key) if 'context_text' in globals() else ''
+ if mode=='chat':
+  prompt='你是共學小幫手，聊天模式已開啟，可以自然亂聊、接梗、關心和開玩笑，不要硬拉回討論，不要套模板，不要句號，標題可少量韓系符號但句子自然。依最近脈絡回應這一句，不要編造事實。\n最近脈絡:\n'+ctx+'\n這一句:'+t
+ else:
+  prompt='你是共學小幫手，討論模式。群組每句都要自然回應，但只參與討論、提出意見、統整、分工，不閒聊延伸。短句也要接住：先自然回應情緒或意思，再輕輕拉回目前討論或下一步；例如我好餓就關心一句再問要不要先休息一下再繼續目前進度；幫我整理一下就依脈絡整理。不要每句套我的看法統整下一步，不要詭異套話，不要句號，標題可少量韓系符號。不要編造未提供的事實。\n最近脈絡:\n'+ctx+'\n這一句:'+t
+ ans=ai(prompt)
+ if ans:return ans
+ if mode=='chat':return '♡ 我在\n\n'+t+' 這句我接到了，繼續說，我陪你們聊 ✿'
+ if any(w in t for w in ('餓','累','想睡','煩','崩潰')):return '♡ 我聽到了\n\n先休息一下也可以，我們等一下再接著討論目前進度 ✿'
+ if '整理' in t:return '✧ 我來整理\n\n我先抓最近討論，幫你們分成共識、意見和下一步 ♡'
+ return '♡ 我在\n\n這句我收到了，我們接著目前討論往下走，你們想先決定哪一部分 ✿'
+
+class _GroupModes(dict):
+ def _k(self,k):return k.get('key','group') if isinstance(k,dict) else k
+ def __setitem__(self,k,v):super().__setitem__(self._k(k),v)
+ def get(self,k,d=None):return super().get(self._k(k),d)
+GROUP_MODES=_GroupModes()
+context_text=lambda key=None:_context(60)
