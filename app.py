@@ -140,6 +140,15 @@ def handle(text,group=False):
   return out+'\n\n♡ 點下方按鈕選版本，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
  return _orig_handle(text,group)
 
+
+# 指令格式說明
+HELP=HELP.replace('記帳 陪跑 認識','記帳 陪跑 認識\n\n指令格式\n分工＋空格＋任務組員\n統整＋空格＋思緒\n潤詞＋空格＋你要打的話\n記帳＋空格＋項目金額\n陪跑＋空格＋目標\n聊天＋空格＋討論內容\n拆解＋空格＋任務')
+FORMATS={'分工':'分工＋空格＋任務組員\n例 分工 報告 小明找資料 小華做簡報','統整':'統整＋空格＋思緒\n例 統整 明天交報告 我好亂','潤詞':'潤詞＋空格＋你要打的話\n例 潤詞 你到底好了沒','記帳':'記帳＋空格＋項目金額\n例 記帳 午餐120 飲料60','陪跑':'陪跑＋空格＋目標\n例 陪跑 我不想寫作業','聊天':'聊天＋空格＋討論內容\n例 聊天 我們要選哪個主題','拆解':'拆解＋空格＋任務\n例 拆解 期末報告'}
+_prev3_handle=handle
+def handle(text,group=False):
+ t=text.strip()
+ if t in FORMATS:return FORMATS[t]
+ return _prev3_handle(text,group)
 # 聊天定位與模式切換
 HELP=HELP.replace('進度 投票 抽籤 抽運勢 聊天 網站','進度 投票 抽籤 抽運勢 網站\n\n♡ 聊天是討論用 ♡\n例 聊天 我們要選哪個主題\n我會參與討論 提出意見 統整共識\n預設討論模式 不聊雜七雜八\n私訊討論也可以直接打內容\n想閒聊先打 雜七雜八模式\n切回來打 討論模式')
 MODES={'private':'討論','group':'討論'}
@@ -161,3 +170,43 @@ def handle(text,group=False):
  if t.startswith(('聊天 ','聊天：','聊天:')):return _chat_reply(t[2:].strip(' :：'),group)
  if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat_reply(t,group)
  return _prev_handle(text,group)
+
+# AI 提示嚴格版
+def _clean(s):
+ s=re.sub(r'\([^)]*[´`･ωᵕ˘◡‿≧≦][^)]*\)','',s or '')
+ s=re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF♡♥✧✿⋆｡°✩˖⁺‧₊˚🤍]','',s)
+ s=re.sub(r'\n{2,}','\n',s)
+ return '\n'.join(x.strip() for x in s.splitlines() if x.strip()).strip()
+_prev_ai=ai
+def ai(prompt):return _clean(_prev_ai(prompt))
+_prev2_handle=handle
+def _chat2(b,group):
+ mode=MODES['group' if group else 'private']
+ if mode=='雜七雜八':
+  out=ai('你是共學小幫手 現在是雜七雜八模式 可以閒聊 但要接住使用者原意 不反轉主客 不編造沒說的事 不加顏文字 符號 表情 排版緊湊不要空行 不要句號 內容 '+b)
+  return (out or '我有在聽，繼續說'),[('討論模式','討論模式'),('雜七雜八模式','雜七雜八模式')]
+ out=ai('你是共學小幫手 聊天只負責參與小組討論 提出意見 統整共識與待確認 不閒聊 不編造沒提供的事實 不反轉主客 不確定就問一句釐清 不加顏文字 符號 表情 排版緊湊不要空行 不要句號 格式三行 我的看法：... 統整：... 下一步：... 討論內容 '+b)
+ return (out or '我的看法：先抓一個方向試試\n統整：'+b+'\n下一步：大家補一句同意或不同意'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+def handle(text,group=False):
+ t=text.strip();key='group' if group else 'private'
+ if t in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式'):
+  MODES[key]='雜七雜八';return '雜七雜八模式開啟，現在聊天可以閒聊，想切回來打討論模式',[('討論模式','討論模式')]
+ if t in ('討論模式','回到討論模式','關閉雜七雜八模式'):
+  MODES[key]='討論';return '討論模式，聊天會參與討論、提出意見、統整共識，不聊雜七雜八',[('雜七雜八模式','雜七雜八模式')]
+ for ver in ('溫和','堅定','正式'):
+  if t.startswith('潤詞'+ver+' '):
+   b=t[len('潤詞'+ver):].strip()
+   out=ai('把原句改成'+ver+'版 只輸出完整一句 不要標題 引號 說明 顏文字 符號 表情 必須保留原意與說話者立場 不反轉主客 不新增意思 例 你到底好了沒 是問對方進度 不是叫對方等 原句 '+b)
+   return (out.splitlines()[0].strip('「」\"') if out else '想確認一下，'+b)
+ if t.startswith(('潤詞 ','潤詞：','潤詞:')):
+  b=t[2:].strip(' :：')
+  out=ai('幫忙潤詞 必須保留原意與說話者立場 不反轉主客 不新增意思 例 你到底好了沒 是問對方進度 不是叫對方等 溫和 堅定 正式各一句 每句完整 格式三行 溫和：... 堅定：... 正式：... 不要標題 說明 顏文字 符號 表情 空行 原句 '+b)
+  if not out:out='溫和：想確認一下，'+b+'\n堅定：請直接告訴我，'+b+'\n正式：想確認一下，'+b+'，謝謝'
+  return out+'\n點下方按鈕選版本，我只回那一句方便長按複製',[('溫和版','潤詞溫和 '+b[:290]),('堅定版','潤詞堅定 '+b[:290]),('正式版','潤詞正式 '+b[:290])]
+ if t=='聊天':return '聊天是討論用，例 聊天 我們要選哪個主題，預設討論模式，想閒聊先打雜七雜八模式',[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if t.startswith(('聊天 ','聊天：','聊天:')):return _chat2(t[2:].strip(' :：'),group)
+ for cmd,prompt,fb in [('分工','依使用者提供的任務與組員資訊建議分工 只用已提供資訊 不編造人名 任務 期限 資訊不足就先問缺什麼 不加顏文字 符號 表情 排版緊湊不要空行 不要句號 格式 分工建議：... 今日清單：... 內容 ','分工建議：先依擅長分配，找資料、整理、簡報、報告各一人\n今日清單：每人先交一個小進度'),('統整','只整理使用者提供的內容 不新增事實 不反轉主客 沒提供的寫未提供 不加顏文字 符號 表情 排版緊湊不要空行 不要句號 格式四行 任務：... 期限：... 情緒：... 下一步：... 內容 ','任務：'+t[2:].strip()+'\n期限：未提供\n情緒：未提供\n下一步：先做十五分鐘小步'),('拆解','只拆解使用者提供的任務 不新增不相關事項 不加顏文字 符號 表情 排版緊湊不要空行 不要句號 每步五到十五分鐘 內容 ','第一步：先打開資料\n第二步：寫下三個重點\n第三步：做十五分鐘')]:
+  if t.startswith((cmd+' ',cmd+'：',cmd+':')):
+   b=t[len(cmd):].strip(' :：');out=ai(prompt+b);return out or fb
+ if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat2(t,group)
+ return _prev2_handle(text,group)
