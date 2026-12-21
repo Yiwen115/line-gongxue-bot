@@ -625,3 +625,59 @@ def handle(text,group=False):
  if clean in ('分工','智慧分工','誰做什麼','分一下工','幫我分工') or clean.startswith(('分工 ','智慧分工 ','誰做什麼 ','分一下工 ','幫我分工 ')):
   PENDING_TOPIC[key]=True;return _topic_outline_assign(clean,group)
  return _prev_topic_handle(text,group)
+
+# 回覆不要 markdown 星號，不要很長，依討論範圍分工
+_prev_ai_md=ai
+def _strip_md(s):
+ s=re.sub(r'\*+','',s or '')
+ s=re.sub(r'`+','',s)
+ s=re.sub(r'(?m)^\s*#{1,6}\s*','',s)
+ s=re.sub(r'(?m)^\s*[-•]\s+','',s)
+ s=s.strip()
+ if len(s)>900:
+  cut=s[:900].rsplit('\n',1)[0].strip()
+  s=cut if len(cut)>300 else s[:900].strip()
+ return s
+def ai(prompt):
+ return _strip_md(_prev_ai_md(str(prompt)+'\n回覆規則：不要 markdown，不要星號，不要井號標題，不要很長，盡量 12 行內，重點講完就停，不要句號'))
+NAME_CACHE={}
+def _display_name(src):
+ uid=src.get('userId')
+ if not uid or not TOKEN:return '組員'
+ cache_key=(src.get('groupId') or src.get('roomId') or 'private',uid)
+ if cache_key in NAME_CACHE:return NAME_CACHE[cache_key]
+ if src.get('groupId'):url='https://api.line.me/v2/bot/group/'+src['groupId']+'/member/'+uid
+ elif src.get('roomId'):url='https://api.line.me/v2/bot/room/'+src['roomId']+'/member/'+uid
+ else:url='https://api.line.me/v2/bot/profile/'+uid
+ try:
+  r=requests.get(url,headers={'Authorization':'Bearer '+TOKEN},timeout=5)
+  name=r.json().get('displayName','組員') if r.status_code==200 else '組員'
+ except Exception:name='組員'
+ NAME_CACHE[cache_key]=name;return name
+def webhook_named():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private')
+  CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ=='join':reply(e.get('replyToken'),WELCOME)
+  elif typ=='follow':reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');name=_display_name(src);_remember(key,name+'：'+text)
+   out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True)
+   if out:reply(e.get('replyToken'),out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_named
+def _topic_outline_assign(topic_input,group):
+ ctx=_context(60);st=_state()
+ prompt=('你是共學小幫手，現在分工。抓上面對話，順序固定：先要題目或確認題目，再給大概目錄，最後依目錄分工。'
+ '題目不清楚就直接問請給我題目，不要編造。目錄只抓上面討論範圍，3到5項，每項一句具體工作。'
+ '分工依討論範圍分：誰講哪個問題最多，就多給誰那個問題；例如 A 講問題1最多，就讓 A 主要負責問題1，不要平均亂分，也不要把沒講的人硬塞。'
+ '上面每句有說話者名字，用名字分；看不出誰講哪塊就寫待確認。提出想法不等於接受分工，請大家確認或修改。'
+ '全文最多12行，不要 markdown，不要星號，不要井號，不要句號，不要顏文字。格式：♡ 題目、✧ 大概目錄、⋆ 分工、✿ 回我。最後一句提醒直接回題目，或回確認分工。'
+ '\n本次輸入:'+str(topic_input or '')+'\n上面對話:\n'+ctx)
+ out=_strip_md(ai(prompt))
+ if out:
+  st['outline']=out;st['assignments']=out;st['confirmed']=False;st['stage']='待確認題目與分工';_save_state();return out
+ return '♡ 題目\n請給我題目，我抓上面內容整理\n\n✧ 大概目錄\n依上面討論範圍排3到5項\n\n⋆ 分工\n誰講哪個問題最多，就多負責那一塊\n\n✿ 回我\n直接回題目就可以'
