@@ -398,3 +398,64 @@ def handle(text,group=False):
   b=t[2:].strip(' :：');out=ai('你是共學小幫手 做任務拆解 依最近對話脈絡與本次任務 拆成五到十五分鐘小步 先給第一步 不要一次壓太多 不編造沒提到的期限 標題加少量韓系符號分段空行 不加顏文字或表情 不要句號 格式 ♡ 任務拆解 空行 任務 空行 ✧ 第一步 空行 內容 空行 ⋆ 接著 空行 步驟 空行 ✿ 完成標準 空行 內容 最近對話 '+ctx+' 本次任務 '+b)
   return out or '♡ 任務拆解\n\n'+(b or '依最近討論的任務')+'\n\n✧ 第一步\n\n先打開資料\n\n⋆ 接著\n\n寫下三個重點，做十五分鐘\n\n✿ 完成標準\n\n先交一個小進度'
  return _prev9_handle(text,group)
+
+# 核心流程升級 討論統整到進度陪跑
+import json
+STATE_FILE='state.json'
+try:
+ _saved=json.load(open(STATE_FILE,encoding='utf-8'));MEMORY.update(_saved.get('memory',{}));STATES=_saved.get('states',{})
+except Exception:STATES={}
+def _save_state():
+ try:json.dump({'memory':MEMORY,'states':STATES},open(STATE_FILE,'w',encoding='utf-8'),ensure_ascii=False)
+ except Exception as e:print('state save error',repr(e),flush=True)
+def _state():
+ return STATES.setdefault(CURRENT['key'],{'stage':'討論','notes':[],'outline':'','workload':'','assignments':'','confirmed':False,'tasks':'','progress':[]})
+HELP=HELP+'\n\n♡ 核心流程\n\n討論統整→報告目錄→工作量分析→智慧分工→組員確認修改→任務拆解→進度陪跑\n\n✧ 選單功能\n\n討論統整 智慧分工 任務進度\n思緒整理 友善潤詞 認識共學\n\n⋆ 自然說也可以\n\n幫我整理討論、目錄怎麼排、誰做什麼、我擅長簡報、我沒空、我完成了、我卡住了'
+_prev10_handle=handle
+def _flow_ai(kind,b,extra=''):
+ st=_state();ctx=_context(60)
+ prompts={
+ '討論統整':'依最近群組脈絡做討論統整 區分共識 意見 待決 提出想法不等於接受分工 不要把意見寫成共識 不編造沒提到的事 標題符號分段 格式 ♡ 共識 ✧ 意見 ⋆ 待決 ✿ 下一步',
+ '報告目錄':'依最近討論產生報告目錄 每章列具體工作 不要只有章名 標題符號分段 格式 ♡ 報告目錄 ✧ 每章具體工作 ⋆ 待確認',
+ '工作量分析':'依報告目錄與最近討論分析每章工作量 預估時間 難度 依賴關係 誰先做誰後做 標題符號分段 格式 ♡ 工作量分析 ✧ 依賴關係 ⋆ 風險',
+ '智慧分工':'依能力 時間 工作量 依賴關係提出智慧分工 這只是提案 提出想法不等於接受分工 必須請組員確認或修改 不編造沒提到的人 標題符號分段 格式 ♡ 智慧分工提案 ✧ 為什麼這樣分 ⋆ 請確認或修改',
+ '任務拆解':'依已確認分工與最近脈絡拆任務清單 每項五到十五分鐘 有負責人與完成標準 標題符號分段 格式 ♡ 任務清單 ✧ 第一步 ⋆ 完成標準',
+ '進度陪跑':'依任務清單與最近脈絡陪跑進度 先問目前到哪 卡在哪 只給下一步一小步 不責備 標題符號分段 格式 ♡ 進度陪跑 ✧ 卡關詢問 ⋆ 下一步',
+ '思緒整理':'做思緒整理 一次只走一步 先整理已知 再只問一個最重要問題 不要一次丟很多 標題符號分段 格式 ♡ 思緒整理 ✧ 現在先做 ⋆ 只問一件事'}
+ out=ai('你是共學小幫手 '+prompts[kind]+' 不加顏文字或表情 不要句號 目前階段 '+st.get('stage','討論')+' 已存目錄 '+st.get('outline','')+' 已存工作量 '+st.get('workload','')+' 已存分工 '+st.get('assignments','')+' 最近對話 '+ctx+' 本次補充 '+b+' '+extra)
+ return out
+def handle(text,group=False):
+ t=text.strip();st=_state()
+ if any(w in t for w in ('我擅長','我可以做','我沒空','我有空','我負責','我做')) and not t.startswith(('分工','智慧分工')):
+  st['notes'].append(t);_save_state()
+  if group:return '♡ 收到\n\n我記下來了，分工時會依能力與時間一起看\n\n✧ 下一步\n\n打智慧分工，我提出提案給大家確認'
+ def run(kind,b=''):
+  out=_flow_ai(kind,b)
+  if kind=='報告目錄':st['outline']=out or st['outline'];st['stage']='目錄'
+  if kind=='工作量分析':st['workload']=out or st['workload'];st['stage']='工作量'
+  if kind=='智慧分工':st['assignments']=out or st['assignments'];st['confirmed']=False;st['stage']='待確認分工'
+  if kind=='任務拆解':st['tasks']=out or st['tasks'];st['stage']='任務'
+  _save_state();return out or '♡ '+kind+'\n\n我先依最近討論整理\n\n✧ 待確認\n\n還缺主題、組員能力或時間，補一句我就接著整理'
+ if t in ('討論統整','統整') or t.startswith(('討論統整 ','統整 ','幫我整理討論','整理大家意見','整理討論')):return run('討論統整',t)
+ if t in ('報告目錄','目錄') or t.startswith(('報告目錄 ','目錄 ','目錄怎麼排','報告怎麼排')):return run('報告目錄',t)
+ if t in ('工作量分析','工作量') or t.startswith(('工作量分析 ','工作量 ','分析工作量')):return run('工作量分析',t)
+ if t in ('智慧分工','分工') or t.startswith(('智慧分工 ','分工 ','誰做什麼','分一下工','幫我分工')):return run('智慧分工',t)
+ if t in ('確認分工','我確認','確認','可以','好','OK','ok') and st.get('assignments'):
+  st['confirmed']=True;st['stage']='已確認';_save_state();return run('任務拆解','分工已確認，建立任務清單')
+ if any(w in t for w in ('修改分工','換我做','不要我做','我改做','調整分工')):
+  out=_flow_ai('智慧分工',t,'依修改要求更新提案 仍需組員確認');st['assignments']=out or st['assignments'];st['confirmed']=False;st['stage']='待確認分工';_save_state();return out or '♡ 修改分工\n\n我依你的修改更新提案\n\n✧ 請確認或修改\n\n確認後我再建任務清單'
+ if t in ('任務','任務清單','任務進度') or t.startswith(('任務拆解 ','拆解 ')):return run('任務拆解',t)
+ if t in ('進度','陪跑','進度陪跑') or any(w in t for w in ('我完成了','我卡住了','卡關','進度到','陪我做','陪跑')):
+  st['progress'].append(t);_save_state();return run('進度陪跑',t)
+ if t=='思緒整理' or t.startswith(('思緒整理 ','腦袋很亂','思緒很亂')):return run('思緒整理',t)
+ if t in ('認識共學','認識'):return '♡ 認識共學\n\n我們用討論統整、報告目錄、工作量分析、智慧分工、確認修改、任務拆解、進度陪跑，一步一步把小組事情做完\n\n✧ 認識 ADHD\n\n注意力切換、起步困難、思緒跳躍時，先問怎麼做比較有幫助，不貼標籤\n\n⋆ 網站證明\n\n'+SITE
+ if t.startswith(('友善潤詞 ','友善潤詞：','友善潤詞:')):return _prev10_handle('潤詞 '+t[4:].strip(' :：'),group)
+ if t=='友善潤詞':return '♡ 友善潤詞格式\n\n友善潤詞＋空格＋你要打的話\n\n✧ 範例\n\n友善潤詞 你會不會用啊'
+ if t.startswith(('記帳 ','記帳：','記帳:')):
+  b=t[2:].strip(' :：');out=ai('你是共學小幫手 做記帳延伸 依最近對話與本次內容算總額 每人應付 誰先付 誰要給誰多少 不編造沒提到的金額或人 標題符號分段 不加顏文字或表情 不要句號 格式 ♡ 記帳 ✧ 每人應付 ⋆ 結算 最近對話 '+_context(30)+' 本次 '+b)
+  if out:return out
+ return _prev10_handle(text,group)
+
+def _remember(key,text):
+ if not text:return
+ MEMORY.setdefault(key,[]).append(text.strip());MEMORY[key]=MEMORY[key][-80:];_save_state()
