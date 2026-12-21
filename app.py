@@ -1165,3 +1165,38 @@ def handle(text,group=False):
  if in_chat and factual and len(clean)>=4 and not any(w in clean for w in ('好餓','好累','想睡','哈哈','晚安','早安')):
   return _research_style(query or clean,style)
  return _prev_style_handle(text,group)
+
+# 遊戲公開戰績查詢
+HELP=HELP+'\n✧ 遊戲戰績\n查資料加戰棋勝率、Valorant 評分 KDA，我抓公開網站，查不到會明說'
+INTENT_PHRASES=INTENT_PHRASES+('勝率','KDA','kda','戰績','評分多少')
+LONG_TRIGGERS=LONG_TRIGGERS+('勝率','KDA','kda','戰績')
+_prev_search_web=_search_web
+def _expand_game_query(query):
+ q=str(query or '');low=q.lower()
+ if any(w in low for w in ('valorant','特戰英豪','瓦羅蘭')) or '瓦' in q:
+  return q+' Valorant tracker.gg profile rating KDA ACS headshot win rate public stats'
+ if any(w in low for w in ('tft','teamfight tactics')) or any(w in q for w in ('戰棋','聯盟戰棋','自走棋')):
+  return q+' TFT win rate top 4 rate tactics.tools metatft lolchess op.gg public stats'
+ if any(w in q for w in ('勝率','戰績','排名','評分')) or 'kda' in low:
+  return q+' public stats tracker op.gg win rate KDA rating'
+ return q
+def _search_web(query):return _prev_search_web(_expand_game_query(query))
+def _research_style(query,style):
+ sources=_search_web(query)
+ if not sources:return '♡ 公開查不到\n✿ 沒有找到公開來源，可能帳號未公開、名稱不完整，或網站擋查詢\n✿ 給我完整遊戲 ID、地區或公開戰績連結，我再查'
+ limit=5 if style=='rigorous' else 3;blocks=[]
+ for i,s in enumerate(sources[:limit],1):blocks.append('來源'+str(i)+' '+s['title']+'\n連結 '+s['url']+'\n摘要 '+s['snippet']+'\n內容 '+_fetch_text(s['url']))
+ game='遊戲戰績規則：勝率、評分、KDA、ACS、排名、場次等數字只能照來源寫，來源沒寫就說公開查不到，不要推算或編造；有版本、賽季、模式、牌位、期間就一起標明；玩家帳號未公開或找不到本人資料就明說公開查不到，並請使用者給完整遊戲 ID、地區或公開戰績連結。'
+ if style=='rigorous':prompt='你是共學小幫手嚴謹版，認真查詢各處資料。只用來源內容，交叉比對，區分一致、不一致、證據不足；每個結論標來源編號。全部列點，每點一行開頭 ✿，最多14行，不要 markdown 星號井號句號。格式 ♡ 結論、✧ 證據、⋆ 不一致與限制、✿ 來源。'+game
+ else:prompt='你是共學小幫手閒聊版，隨性自然回答，也可以查資料。只用來源內容，講重點，不要太正式。列點每點一行開頭 ✿，最多8行，不要 markdown 星號井號句號。格式 ♡ 我查到、✧ 簡單說、⋆ 來源。'+game
+ out=ai(prompt+'\n查詢:'+query+'\n最近討論:\n'+_relevant_context()+'\n來源內容:\n'+'\n\n'.join(blocks))
+ links='\n'.join(str(i)+'. '+s['title']+'\n'+s['url'] for i,s in enumerate(sources[:limit],1))
+ return (out+'\n\n⋆ 來源連結\n'+links) if out else ('♡ 查到來源\n'+'\n'.join('✿ '+s['title']+' '+s['snippet'] for s in sources[:limit])+'\n\n⋆ 來源連結\n'+links)
+_prev_game_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');st=_state();style=CHAT_STYLE.get(key,st.get('chat_style','casual'))
+ game=any(w in clean.lower() for w in ('valorant','tft','kda')) or any(w in clean for w in ('戰棋','特戰英豪','勝率','戰績'))
+ ask=any(w in clean for w in ('查','多少','幾','評分','勝率','KDA','kda','戰績','排名','？','?'))
+ if game and ask and not clean.startswith(('查資料','搜尋','查一下','幫我查','找資料','上網查')):
+  return _research_style(clean,style)
+ return _prev_game_handle(text,group)
