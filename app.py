@@ -304,3 +304,41 @@ def handle(text,group=False):
  if t.startswith(('聊天 ','聊天：','聊天:')):return _chat4(t[2:].strip(' :：'),group)
  if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and t not in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式','討論模式','回到討論模式','關閉雜七雜八模式') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _chat4(t,group)
  return _prev6_handle(text,group)
+
+# 群組與私訊對話記憶
+MEMORY={};CURRENT={'key':'private'}
+def _remember(key,text):
+ if not text:return
+ MEMORY.setdefault(key,[]).append(text.strip())
+ MEMORY[key]=MEMORY[key][-80:]
+def _context(n=50):return '\n'.join(MEMORY.get(CURRENT['key'],[])[-n:])
+def webhook_memory():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  if typ in ('follow','join'):reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');_remember(key,text);reply(e.get('replyToken'),handle(text,group))
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_memory
+_prev7_handle=handle
+def handle(text,group=False):
+ t=text.strip();ctx=_context(50)
+ if t=='分工' or t.startswith(('分工 ','分工：','分工:')):
+  b=t[2:].strip(' :：')
+  out=ai('你是共學小幫手 使用者不想自己打誰做什麼 請直接依最近對話脈絡整理分工 抓誰做什麼 共識 待確認 不要只回格式 不要要求重打 不編造沒提到的人名任務期限 沒講清楚放待確認 標題加少量韓系符號分段空行 不加顏文字或表情 不要句號 格式 ♡ 誰做什麼 空行 內容 空行 ✧ 共識 空行 內容 空行 ⋆ 待確認 空行 內容 空行 ✿ 今日清單 空行 內容 最近對話 '+ctx+' 本次補充 '+b)
+  return out or '♡ 誰做什麼\n\n依最近討論還看不出明確分工\n\n✧ 共識\n\n先把任務拆開\n\n⋆ 待確認\n\n誰負責哪一塊\n\n✿ 今日清單\n\n每人先認領一小塊'
+ if t=='統整' or t.startswith(('統整 ','統整：','統整:')):
+  b=t[2:].strip(' :：')
+  out=ai('你是共學小幫手 使用者不想自己整理 請直接依最近對話脈絡統整 抓重點 誰做什麼 共識 待確認 下一步 不要只回格式 不要要求重打 不編造沒提到的事 沒講清楚放待確認 標題加少量韓系符號分段空行 不加顏文字或表情 不要句號 格式 ♡ 重點 空行 內容 空行 ✧ 誰做什麼 空行 內容 空行 ⋆ 共識 空行 內容 空行 ✿ 待確認 空行 內容 空行 ⋆ 下一步 空行 內容 最近對話 '+ctx+' 本次補充 '+b)
+  return out or '♡ 重點\n\n'+(ctx[-500:] or b or '最近還沒有足夠討論')+'\n\n✧ 誰做什麼\n\n待確認\n\n⋆ 共識\n\n先整理方向\n\n✿ 待確認\n\n負責人與期限\n\n⋆ 下一步\n\n先做一小步'
+ if t.startswith(('聊天 ','聊天：','聊天:')):
+  b=t[2:].strip(' :：');mode=MODES['group' if group else 'private']
+  out=ai('你是共學小幫手 依最近對話脈絡與情境自然回應 不要每句套模板 不要詭異套話 累了先關心 討論才給看法統整下一步 一般問題直接回答 分享近況自然接話 不編造沒說的事 不加顏文字或表情 標題只在分段時加少量韓系符號 不要句號 目前模式 '+mode+' 最近對話 '+_context(20)+' 使用者說 '+b)
+  return (out or '♡ 我在\n\n我有聽懂，你想先聊聊，還是要我幫你整理成下一步'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ if not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and t not in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式','討論模式','回到討論模式','關閉雜七雜八模式') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):
+  mode=MODES['private']
+  out=ai('你是共學小幫手 依最近私訊脈絡與情境自然回應 不要每句套模板 不要詭異套話 累了先關心 討論才給看法統整下一步 一般問題直接回答 分享近況自然接話 不編造沒說的事 不加顏文字或表情 標題只在分段時加少量韓系符號 不要句號 目前模式 '+mode+' 最近對話 '+_context(20)+' 使用者說 '+t)
+  return (out or '♡ 我在\n\n我有聽懂，你想先聊聊，還是要我幫你整理成下一步'),[('雜七雜八模式','雜七雜八模式'),('討論模式','討論模式')]
+ return _prev7_handle(text,group)
