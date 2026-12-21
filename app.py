@@ -353,3 +353,22 @@ def handle(text,group=False):
  if mode=='討論' and t.startswith(('聊天 ','聊天：','聊天:')):return _strict_discussion(t[2:].strip(' :：'),group)
  if mode=='討論' and not group and t and t.lower() not in ('使用說明','幫助','指令','開始','選單','help','說明') and t not in ('雜七雜八模式','開啟雜七雜八模式','閒聊模式','討論模式','回到討論模式','關閉雜七雜八模式') and not t.startswith(('網站','開網站','共學網站','潤詞溫和 ','潤詞堅定 ','潤詞正式 ')) and not any(t==c or t.startswith((c+' ',c+'：',c+':')) for c in CMDS):return _strict_discussion(t,group)
  return _prev8_handle(text,group)
+
+# join 事件紀錄與 push 歡迎
+def _push(to,text):
+ try:
+  r=requests.post('https://api.line.me/v2/bot/message/push',headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},json={'to':to,'messages':[{'type':'text','text':text[:4900]}]},timeout=10)
+  print('LINE push status',r.status_code,r.text[:200],flush=True)
+ except Exception as e:print('LINE push error',repr(e),flush=True)
+def webhook_diag():
+ data=request.get_json(silent=True) or {}
+ for e in data.get('events',[]):
+  src=e.get('source',{}) or {};typ=e.get('type');group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private');CURRENT['key']=key
+  print('LINE event',typ,'source',src.get('type'),'group',group,flush=True)
+  if typ=='join':_push(key,WELCOME)
+  elif typ=='follow':reply(e.get('replyToken'),WELCOME)
+  elif typ=='message' and e.get('message',{}).get('type')=='text':
+   text=e['message'].get('text','');_remember(key,text);reply(e.get('replyToken'),handle(text,group))
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_diag
