@@ -1018,3 +1018,26 @@ def handle(text,group=False):
  if clean in ('分工','智慧分工','誰做什麼','分一下工','幫我分工') or clean.startswith(('分工 ','智慧分工 ','誰做什麼 ','分一下工 ','幫我分工 ')):
   return _outline_first(clean,group)
  return _prev_outline_handle(text,group)
+
+# 統整目錄列點，忽略不相干訊息
+IRRELEVANT=('好餓','想吃','吃飯','宵夜','好累','想睡','哈哈','笑死','晚安','早安','生日','天氣','下雨','遊戲','追劇','煩死了','崩潰','想哭')
+RELEVANT=('報告','題目','主題','目錄','章','問題','資料','簡報','分工','負責','期限','截止','作業','研究','分析','結論','方法','結果','討論','意見','同意','不同意','決定','任務','進度','檔案','圖片','連結')
+def _relevant_context():
+ lines=[]
+ for line in _context(60).splitlines():
+  if any(w in line for w in IRRELEVANT) and not any(w in line for w in RELEVANT):continue
+  lines.append(line)
+ return '\n'.join(lines)
+def _outline_first(topic_input,group):
+ key=CURRENT.get('key','group' if group else 'private');st=_state()
+ out=ai('你是共學小幫手，現在是分工前第一步，只能先統整目錄，不要直接分工，不要寫誰負責什麼，不要 @任何人。只抓跟題目、報告、任務有關的討論，不相干的閒聊、情緒、食物、玩笑一律忽略，不要放進統整或目錄。先確認題目，再統整，最後大概目錄。全部列點，每個重點一行開頭用 ✿，目錄用 1. 2. 3. 編號列點，每項一句具體工作。題目不清楚就問請給我題目，不要編造。全文最多14行，不要 markdown 星號井號句號。格式 ♡ 先確認題目、✧ 討論統整、⋆ 大概目錄、✿ 回我。討論統整分共識、意見、待決列點，提出想法不等於共識。最後提醒題目和目錄可以就回確認目錄，我再分工。\n本次輸入:'+str(topic_input or '')+'\n相關對話:\n'+_relevant_context())
+ if not out:out='♡ 先確認題目\n✿ 請給我題目，我抓上面相關內容整理\n\n✧ 討論統整\n✿ 共識：先整理方向\n✿ 意見：待大家補充\n✿ 待決：題目與目錄\n\n⋆ 大概目錄\n1. 背景與問題\n2. 資料整理\n3. 分析與結論\n\n✿ 回我\n題目和目錄可以就回確認目錄，我再分工'
+ PENDING_OUTLINE[key]=out;PENDING_TOPIC[key]=True;st['outline']=out;st['stage']='待確認目錄';st['confirmed']=False;_save_state();return out
+def _summary_bullets(extra):
+ out=ai('你是共學小幫手，做討論統整。只抓跟題目、報告、任務有關的內容，不相干閒聊、情緒、食物、玩笑一律忽略，不要提它們。全部列點，每個重點一行開頭用 ✿。分共識、意見、待決、下一步，提出想法不等於共識或接受分工，不編造。全文最多12行，不要 markdown 星號井號句號。格式 ♡ 共識、✧ 意見、⋆ 待決、✿ 下一步。\n本次輸入:'+str(extra or '')+'\n相關對話:\n'+_relevant_context())
+ return out or '♡ 共識\n✿ 先整理目前方向\n\n✧ 意見\n✿ 待大家補充\n\n⋆ 待決\n✿ 題目與目錄\n\n✿ 下一步\n✿ 打智慧分工，我先統整目錄'
+_prev_bullet_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?')
+ if clean in ('討論統整','統整') or clean.startswith(('討論統整 ','統整 ','幫我整理','整理一下','整理討論')):return _summary_bullets(clean)
+ return _prev_bullet_handle(text,group)
