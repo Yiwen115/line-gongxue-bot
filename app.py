@@ -993,3 +993,28 @@ def webhook_media():
   out=handle(text,group);print('LINE group message',group,'text',text[:80],'reply',bool(out),flush=True);_send_result(e.get('replyToken'),key,out)
  return jsonify(ok=True)
 app.view_functions['webhook']=webhook_media
+
+# 分工前先統整目錄，確認後才分工
+PENDING_OUTLINE={}
+def _outline_first(topic_input,group):
+ key=CURRENT.get('key','group' if group else 'private');ctx=_context(60);st=_state()
+ out=ai('你是共學小幫手，現在是分工前第一步，只能先統整目錄，不要直接分工，不要寫誰負責什麼，不要 @任何人。抓上面討論，先確認題目，再統整共識、意見、待決，最後給大概目錄3到5項，每項一句具體工作。題目不清楚就問請給我題目，不要編造。全文最多12行，不要 markdown 星號井號句號。格式 ♡ 先確認題目、✧ 討論統整、⋆ 大概目錄、✿ 回我。最後提醒題目和目錄可以就回確認目錄，我再分工；要改直接說怎麼改。\n本次輸入:'+str(topic_input or '')+'\n上面對話:\n'+ctx)
+ if not out:out='♡ 先確認題目\n請給我題目，我抓上面內容整理\n\n✧ 討論統整\n先分共識、意見、待決\n\n⋆ 大概目錄\n依上面討論排3到5項\n\n✿ 回我\n題目和目錄可以就回確認目錄，我再分工'
+ PENDING_OUTLINE[key]=out;PENDING_TOPIC[key]=True;st['outline']=out;st['stage']='待確認目錄';st['confirmed']=False;_save_state();return out
+def _assign_after_outline(extra,group):
+ key=CURRENT.get('key','group' if group else 'private');outline=PENDING_OUTLINE.pop(key,'');PENDING_TOPIC.pop(key,None);ctx=_context(60);st=_state()
+ out=ai('你是共學小幫手，目錄已確認，現在才依目錄分工。依討論範圍分，誰講哪個問題最多就多給誰那個問題，不要平均亂分，沒講的人不硬塞。分工每一行開頭寫 @說話者名字，名字完全照上面對話，系統會真標記。看不出就寫待確認。提出想法不等於接受，請大家確認或修改。全文最多12行，不要 markdown 星號井號句號。格式 ♡ 目錄確認、✧ 分工、⋆ 待確認、✿ 回我。最後提醒可以就回確認分工，要改直接說。\n使用者回覆:'+str(extra or '')+'\n已確認目錄:\n'+outline+'\n上面對話:\n'+ctx)
+ if not out:out='♡ 目錄確認\n我依剛剛目錄分工\n\n✧ 分工\n待確認 誰講哪個問題最多，我就多分那一塊\n\n✿ 回我\n可以就回確認分工，要改直接說'
+ st['assignments']=out;st['stage']='待確認分工';st['confirmed']=False;_save_state();return out
+_prev_outline_handle=handle
+def handle(text,group=False):
+ raw=str(text or '').strip();clean=re.sub(r'@\S+','',raw).strip(' ：:，,。！!？?')
+ key=CURRENT.get('key','group' if group else 'private')
+ if PENDING_OUTLINE.get(key):
+  if clean in ('確認目錄','目錄確認','目錄可以','確認','可以','好','OK','ok','開始分工','分工吧') or clean.startswith('題目是'):
+   return _assign_after_outline(clean,group)
+  if any(w in clean for w in ('修改目錄','改目錄','目錄改','加一章','刪掉','不要這章')):
+   return _outline_first(clean,group)
+ if clean in ('分工','智慧分工','誰做什麼','分一下工','幫我分工') or clean.startswith(('分工 ','智慧分工 ','誰做什麼 ','分一下工 ','幫我分工 ')):
+  return _outline_first(clean,group)
+ return _prev_outline_handle(text,group)
