@@ -1646,3 +1646,48 @@ def _clean_symbols(s):
   line=re.sub(r'[~～]{2,}','',line);line=re.sub(r'([！!？?]){2,}','',line)
   if line:out.append(line)
  return '\n'.join(out).strip()
+
+# 討論段落邊界與正常標點
+DISCUSSION_SEGMENTS={};FORCE_SEGMENT={'on':False}
+_prev_remember_segment=_remember
+def _segment_state(key):
+ st=_state();seg=DISCUSSION_SEGMENTS.setdefault(key,{'active':bool(st.get('discussion_active')),'messages':list(st.get('discussion_messages',[]))})
+ return seg
+def _save_segment(key):
+ seg=_segment_state(key);st=_state();st['discussion_active']=seg['active'];st['discussion_messages']=seg['messages'][-120:];_save_state()
+def _remember(key,text):
+ _prev_remember_segment(key,text)
+ clean=re.sub(r'@\S+','',str(text or '')).strip()
+ body=clean.split('：',1)[-1].strip() if '：' in clean else clean
+ if body in ('討論模式','認真模式','聊天模式','雜七雜八模式','雜七雜八','閒聊版','隨性版','嚴謹版','認真版'):return
+ seg=_segment_state(key)
+ if seg['active'] and GROUP_MODES.get(key,'discuss')=='discuss':
+  seg['messages'].append(text);seg['messages']=seg['messages'][-120:];_save_segment(key)
+_prev_context_segment=_context
+def _context(n=50):
+ key=CURRENT.get('key','private');seg=_segment_state(key)
+ if FORCE_SEGMENT['on'] or GROUP_MODES.get(key,'discuss')=='discuss':
+  return '\n'.join(seg['messages'][-n:])
+ return _prev_context_segment(n)
+def _relevant_context():
+ key=CURRENT.get('key','private');seg=_segment_state(key);lines=[]
+ for line in seg['messages'][-60:]:
+  if any(w in line for w in IRRELEVANT) and not any(w in line for w in RELEVANT):continue
+  lines.append(line)
+ return '\n'.join(lines)
+_prev_ai_punct=ai
+def ai(prompt):
+ return _prev_ai_punct(str(prompt)+'\n標點規則：可以使用正常標點，逗號、問號、冒號、頓號適當使用，讓句子自然好讀；不要把標點全部清掉；不要符號串或顏文字；標題可少量點綴，內文乾淨')
+_prev_segment_handle=handle
+def handle(text,group=False):
+ clean=re.sub(r'@\S+','',str(text or '')).strip(' ：:，,。！!？?');key=CURRENT.get('key','group' if group else 'private');seg=_segment_state(key)
+ if clean in ('討論模式','認真模式'):
+  seg['active']=True;seg['messages']=[];_save_segment(key)
+ elif any(w in clean for w in ('聊天模式','雜七雜八模式','雜七雜八','亂聊模式','閒聊版','隨性版','嚴謹版','認真版')):
+  seg['active']=False;_save_segment(key)
+ core=any(w in clean for w in ('討論統整','報告目錄','工作量分析','智慧分工','任務進度','確認目錄','確認分工','修改分工','誰做什麼','分一下工','幫我整理討論','目錄怎麼排'))
+ if core:
+  FORCE_SEGMENT['on']=True
+  try:return _prev_segment_handle(text,group)
+  finally:FORCE_SEGMENT['on']=False
+ return _prev_segment_handle(text,group)
