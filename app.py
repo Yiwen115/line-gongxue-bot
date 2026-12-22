@@ -3408,5 +3408,316 @@ if 'app' in globals() and hasattr(app, 'view_functions') and 'webhook' in app.vi
     app.view_functions['webhook'] = _sm_webhook
 
 
+if False:  # 啟動區塊已移到匯出層之後
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
+
+
+# ================= 匯出 Word / PDF 下載連結（程式直接產生，不呼叫 AI） =================
+# LINE 不能直接傳檔案附件；後端產生檔案，回覆不可猜測 token 的 HTTPS 下載連結，24 小時到期。
+# 內容重用已產生的統整/目錄/分工/任務/進度快取；無快取時用段落紀錄 deterministic 整理，不燒 token。
+import io as _sm_io
+import zipfile as _sm_zip
+import secrets as _sm_secrets
+import hashlib as _sm_hash
+import os as _sm_os
+from xml.sax.saxutils import escape as _sm_xml_escape
+SM_EXPORTS = {}
+SM_EXPORT_TTL = 24 * 60 * 60
+if '匯出Word' not in HELP:
+    HELP = HELP.replace('提醒：', '匯出檔案：打「匯出Word」或「匯出PDF」，我會給下載連結。\n提醒：')
+
+def _sm_export_base_url():
+    try:
+        if 'request' in globals() and request.host_url:
+            return request.host_url.rstrip('/')
+    except Exception:
+        pass
+    return (_sm_os.environ.get('PUBLIC_BASE_URL') or _sm_os.environ.get('RENDER_EXTERNAL_URL') or 'https://line-gongxue-bot.onrender.com').rstrip('/')
+
+def _sm_export_sections(key, st, previous=False, focus=''):
+    proj = dict(st.get('project_state') or {})
+    cur_msgs = _sm_messages(st, 'discussion_current')
+    prev_msgs = _sm_messages(st, 'discussion_previous')
+    note = ''
+    if previous:
+        msgs = prev_msgs
+        label = '上一段討論'
+        snap = (st.get('discussion_previous') or {}).get('snapshot') or {}
+        for f in ('topic', 'summary', 'outline', 'workload', 'assignments', 'tasks'):
+            if snap.get(f):
+                proj[f] = snap.get(f)
+    elif cur_msgs:
+        msgs = cur_msgs
+        label = '目前討論段落'
+    elif prev_msgs:
+        msgs = prev_msgs
+        label = '上一段討論'
+        note = '目前討論段落是空的，這次匯出的是上一段討論。'
+        snap = (st.get('discussion_previous') or {}).get('snapshot') or {}
+        for f in ('topic', 'summary', 'outline', 'workload', 'assignments', 'tasks'):
+            if snap.get(f):
+                proj[f] = snap.get(f)
+    else:
+        msgs = []
+        label = '目前討論段落'
+    has_project = any(proj.get(f) for f in ('summary', 'outline', 'workload', 'assignments', 'tasks', 'progress'))
+    if not msgs and not has_project:
+        return None
+    record_lines = [str(m.get('sender') or '組員') + '：' + str(m.get('text') or '') for m in msgs]
+    summary = str(proj.get('summary') or '').strip()
+    if not summary:
+        summary = '\n'.join('・' + x for x in record_lines) if record_lines else '尚未產生討論統整。'
+    progress = proj.get('progress') or []
+    progress_text = '\n'.join('・' + str(x) for x in progress) if progress else '尚未記錄進度。'
+    pending_src = summary + '\n' + '\n'.join(record_lines)
+    pending = [x.strip() for x in pending_src.splitlines() if any(w in x for w in ('待確認', '還沒決定', '未決定', '待決'))]
+    sections = [
+        ('討論統整', summary),
+        ('報告目錄', str(proj.get('outline') or '尚未產生報告目錄。')),
+        ('工作量分析', str(proj.get('workload') or '尚未產生工作量分析。')),
+        ('分工', str(proj.get('assignments') or '尚未產生分工。')),
+        ('任務', str(proj.get('tasks') or '尚未產生任務清單。')),
+        ('進度', progress_text),
+        ('待確認事項', '\n'.join('・' + x for x in pending[:20]) if pending else '目前沒有記錄待確認事項。'),
+        ('討論段落紀錄', '\n'.join(record_lines) if record_lines else '目前沒有討論段落紀錄。'),
+    ]
+    focus_title = {'summary': '討論統整', 'assignment': '分工', 'progress': '進度'}.get(focus)
+    if focus_title:
+        sections = sorted(sections, key=lambda x: 0 if x[0] == focus_title else 1)
+    fingerprint_src = label + '|' + focus + '|' + '|'.join(record_lines) + '|' + '|'.join(str(proj.get(f) or '') for f in ('topic', 'summary', 'outline', 'workload', 'assignments', 'tasks')) + '|' + progress_text
+    fingerprint = _sm_hash.sha256(fingerprint_src.encode('utf-8')).hexdigest()
+    real_proj = st.setdefault('project_state', {})
+    cache = real_proj.get('export_cache') or {}
+    if cache.get('fingerprint') == fingerprint and cache.get('sections'):
+        sections = [tuple(x) for x in cache.get('sections')]
+        label = cache.get('label') or label
+    else:
+        real_proj['export_cache'] = {'fingerprint': fingerprint, 'sections': sections, 'label': label, 'time': int(_sm_time.time())}
+    return {'label': label, 'note': note, 'topic': str(proj.get('topic') or ''), 'sections': sections}
+
+def _sm_docx_bytes(title, subtitle, sections):
+    def para(text, style=None, size=22, bold=False):
+        ppr = '<w:pPr>' + (('<w:pStyle w:val="' + style + '"/>') if style else '') + '<w:spacing w:after="120" w:line="360" w:lineRule="auto"/></w:pPr>'
+        rpr = '<w:rPr>' + ('<w:b/>' if bold else '') + '<w:sz w:val="' + str(size) + '"/><w:szCs w:val="' + str(size) + '"/></w:rPr>'
+        runs = ''
+        for i, part in enumerate(str(text).split('\n')):
+            if i:
+                runs += '<w:r><w:br/></w:r>'
+            runs += '<w:r>' + rpr + '<w:t xml:space="preserve">' + _sm_xml_escape(part) + '</w:t></w:r>'
+        return '<w:p>' + ppr + runs + '</w:p>'
+    body = para(title, 'Title', 36, True) + para(subtitle, None, 20)
+    body += '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="CCCCCC"/></w:pBdr></w:pPr></w:p>'
+    for heading, content in sections:
+        body += para(heading, 'Heading1', 28, True)
+        for line in str(content).splitlines():
+            if line.strip():
+                body += para(line.strip(), None, 22)
+    document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body +
+                '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>')
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+              '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>')
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    doc_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+    buf = _sm_io.BytesIO()
+    with _sm_zip.ZipFile(buf, 'w', _sm_zip.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', content_types)
+        z.writestr('_rels/.rels', rels)
+        z.writestr('word/document.xml', document)
+        z.writestr('word/styles.xml', styles)
+        z.writestr('word/_rels/document.xml.rels', doc_rels)
+    return buf.getvalue()
+
+def _sm_pdf_wrap(text, max_units=42):
+    lines = []
+    for raw in str(text).splitlines():
+        if not raw.strip():
+            lines.append('')
+            continue
+        cur, units = '', 0.0
+        for ch in raw.strip():
+            w = 0.55 if ord(ch) < 128 else 1.0
+            if cur and units + w > max_units:
+                lines.append(cur)
+                cur, units = ch, w
+            else:
+                cur += ch
+                units += w
+        if cur:
+            lines.append(cur)
+    return lines
+
+def _sm_pdf_bytes(title, subtitle, sections):
+    items = [(title, 17, 26), (subtitle, 10, 18), ('', 11, 10)]
+    for heading, content in sections:
+        items.append((heading, 14, 24))
+        for line in str(content).splitlines():
+            if line.strip():
+                for wrapped in _sm_pdf_wrap(line.strip(), 42):
+                    items.append((wrapped, 11, 17))
+        items.append(('', 11, 8))
+    pages, page, y = [], [], 792
+    for text, size, leading in items:
+        if y - leading < 52:
+            pages.append(page)
+            page, y = [], 792
+        y -= leading
+        if text:
+            page.append((text, size, y))
+    if page or not pages:
+        pages.append(page)
+    objects = []
+    def add(obj):
+        objects.append(obj if isinstance(obj, bytes) else obj.encode('utf-8'))
+        return len(objects)
+    catalog_id = add('')
+    pages_id = add('')
+    font_id = add('<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [4 0 R] >>')
+    add('<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /DW 1000 >>')
+    page_ids = []
+    for page_items in pages:
+        stream_lines = []
+        for text, size, yy in page_items:
+            hex_text = text.encode('utf-16-be').hex().upper()
+            stream_lines.append('BT /F1 ' + str(size) + ' Tf 1 0 0 1 52 ' + str(yy) + ' Tm <' + hex_text + '> Tj ET')
+        stream = '\n'.join(stream_lines).encode('ascii')
+        content_id = add(b'<< /Length ' + str(len(stream)).encode() + b' >>\nstream\n' + stream + b'\nendstream')
+        page_id = add('<< /Type /Page /Parent ' + str(pages_id) + ' 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ' + str(font_id) + ' 0 R >> >> /Contents ' + str(content_id) + ' 0 R >>')
+        page_ids.append(page_id)
+    objects[catalog_id - 1] = ('<< /Type /Catalog /Pages ' + str(pages_id) + ' 0 R >>').encode()
+    objects[pages_id - 1] = ('<< /Type /Pages /Kids [' + ' '.join(str(i) + ' 0 R' for i in page_ids) + '] /Count ' + str(len(page_ids)) + ' >>').encode()
+    out = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += (str(i) + ' 0 obj\n').encode() + obj + b'\nendobj\n'
+    xref = len(out)
+    out += ('xref\n0 ' + str(len(objects) + 1) + '\n').encode()
+    out += b'0000000000 65535 f \n'
+    for off in offsets:
+        out += ('%010d 00000 n \n' % off).encode()
+    out += ('trailer\n<< /Size ' + str(len(objects) + 1) + ' /Root ' + str(catalog_id) + ' 0 R >>\nstartxref\n' + str(xref) + '\n%%EOF').encode()
+    return bytes(out)
+
+def _sm_store_export(key, filename, content_type, data):
+    now = int(_sm_time.time())
+    for token in list(SM_EXPORTS):
+        if SM_EXPORTS[token].get('expires', 0) < now:
+            SM_EXPORTS.pop(token, None)
+    token = _sm_secrets.token_urlsafe(32)
+    SM_EXPORTS[token] = {'key': key, 'filename': filename, 'content_type': content_type, 'data': data, 'created': now, 'expires': now + SM_EXPORT_TTL}
+    return token
+
+def _sm_download_response(token):
+    item = SM_EXPORTS.get(str(token or ''))
+    if not item:
+        return (404, '下載連結不存在或已失效，請重新打「匯出Word」或「匯出PDF」。', 'expired.txt', 'text/plain; charset=utf-8')
+    if item.get('expires', 0) < int(_sm_time.time()):
+        SM_EXPORTS.pop(str(token), None)
+        return (410, '下載連結已過期，請重新打「匯出Word」或「匯出PDF」。', 'expired.txt', 'text/plain; charset=utf-8')
+    return (200, item.get('data') or b'', item.get('filename') or 'gongxue-export', item.get('content_type') or 'application/octet-stream')
+
+def _sm_download(token):
+    status, data, filename, content_type = _sm_download_response(token)
+    try:
+        from flask import Response
+        resp = Response(data, status=status, content_type=content_type)
+        if status == 200:
+            resp.headers['Content-Disposition'] = 'attachment; filename="' + filename + '"'
+        return resp
+    except Exception:
+        return (data, status, {'Content-Type': content_type})
+
+def _sm_do_export(key, st, arg):
+    arg = arg or {}
+    fmt = arg.get('format') or 'both'
+    previous = bool(arg.get('previous'))
+    focus = arg.get('focus') or ''
+    built = _sm_export_sections(key, st, previous, focus)
+    if not built:
+        if previous:
+            return '目前沒有上一段討論可以匯出。先在討論模式累積內容，之後再打「匯出上一段Word」。'
+        return '目前討論段落是空的，我不會拿閒聊或嚴謹內容產生假檔案。請先切到討論模式累積內容，或打「繼續上次討論」後再匯出。'
+    now = int(_sm_time.time())
+    stamp = _sm_time.strftime('%Y-%m-%d %H:%M', _sm_time.gmtime(now + 8 * 3600))
+    file_stamp = _sm_time.strftime('%Y%m%d-%H%M', _sm_time.gmtime(now + 8 * 3600))
+    title = '共學小幫手匯出'
+    subtitle = built['label'] + '｜匯出時間 ' + stamp + (('｜主題：' + built['topic']) if built.get('topic') else '')
+    links = []
+    if fmt in ('word', 'both'):
+        data = _sm_docx_bytes(title, subtitle, built['sections'])
+        token = _sm_store_export(key, 'gongxue-export-' + file_stamp + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data)
+        links.append('Word 下載：' + _sm_export_base_url() + '/download/' + token)
+    if fmt in ('pdf', 'both'):
+        data = _sm_pdf_bytes(title, subtitle, built['sections'])
+        token = _sm_store_export(key, 'gongxue-export-' + file_stamp + '.pdf', 'application/pdf', data)
+        links.append('PDF 下載：' + _sm_export_base_url() + '/download/' + token)
+    _sm_sync(key, st)
+    _save_state(key)
+    note = (built.get('note') + '\n') if built.get('note') else ''
+    return (note + '檔案產生好了。LINE 不能直接傳檔案附件，請用下載連結開啟：\n' + '\n'.join(links) + '\n連結 24 小時內有效；Render 免費服務重啟可能遺失暫存檔案，請盡快下載。')
+
+_sm_prev_classify_export = _sm_classify
+def _sm_classify(clean, st):
+    m = _sm_re.match(r'^(匯出|給我|下載)(成)?(上一段|上次討論)?(Word|PDF|檔案|文件|統整|分工|進度)?$', str(clean or '').strip(), _sm_re.I)
+    if m:
+        kind = (m.group(4) or '').lower()
+        fmt = 'word' if kind == 'word' else ('pdf' if kind == 'pdf' else 'both')
+        focus = {'統整': 'summary', '分工': 'assignment', '進度': 'progress'}.get(m.group(4) or '', '')
+        return ('core', 'export', {'format': fmt, 'previous': bool(m.group(3)), 'focus': focus})
+    return _sm_prev_classify_export(clean, st)
+
+_sm_prev_do_core_export = _sm_do_core
+def _sm_do_core(key, st, kind, arg, sender):
+    if kind == 'export':
+        return _sm_do_export(key, st, arg)
+    return _sm_prev_do_core_export(key, st, kind, arg, sender)
+
+if 'app' in globals() and hasattr(app, 'add_url_rule'):
+    try:
+        app.add_url_rule('/download/<token>', endpoint='sm_download', view_func=_sm_download)
+    except Exception:
+        pass
+
+# ================= 語氣與陪跑界線 =================
+SM_TONE_BOUNDARY = '語氣界線：任何情況都不得主動建議放棄進度、放棄任務或不要做了，不得嘲諷或說自己敷衍。使用者累了、想休息或想聊天時，尊重決定，可以陪休息聊天，說成先暫停一下，休息完再回來接一個小步驟，例如先做5分鐘、只打開檔案或只寫一句，降低起步門檻，不施壓。'
+SM_RULE_DISCUSSION += SM_TONE_BOUNDARY
+SM_RULE_CASUAL += SM_TONE_BOUNDARY
+SM_RULE_CASUAL_SEARCH += SM_TONE_BOUNDARY
+SM_RULE_RIGOROUS += SM_TONE_BOUNDARY
+SM_RULE_CORE += SM_TONE_BOUNDARY
+SM_RULE_FUNCTION += SM_TONE_BOUNDARY
+SM_BAD_TONE = ('放棄進度', '放棄任務', '不要做了', '乾脆放棄', '直接放棄', '我在敷衍', '敷衍了')
+SM_TONE_FALLBACK = '先暫停一下也可以，休息完我們再回來接一個小步驟就好，例如先做5分鐘、只打開檔案，或只寫一句。'
+def _sm_tone_guard(out, prompt=''):
+    s = str(out or '')
+    if not any(w in s for w in SM_BAD_TONE):
+        return s
+    if '只做潤詞' in str(prompt):
+        return s
+    lines = [x for x in s.splitlines() if x.strip()]
+    if len(lines) > 2:
+        kept = []
+        for line in lines:
+            kept.append(SM_TONE_FALLBACK if any(w in line for w in SM_BAD_TONE) else line)
+        return '\n'.join(dict.fromkeys(kept))
+    return SM_TONE_FALLBACK
+_sm_prev_ai_tone = ai
+def ai(prompt):
+    return _sm_tone_guard(_sm_prev_ai_tone(prompt), prompt)
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
