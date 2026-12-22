@@ -2396,7 +2396,7 @@ def _sm_migrate_mode(key, st):
         return 'rigorous'
     if style == 'casual':
         return 'casual'
-    return 'discussion' if str(key).startswith(('group', 'room')) else 'casual'
+    return 'casual' if str(key).startswith(('private', 'U')) else 'discussion'
 
 def _sm_ensure(key=None):
     key = key or CURRENT.get('key', 'private')
@@ -3348,11 +3348,11 @@ def _sm_webhook():
     for ev in data.get('events', []):
         src = ev.get('source') or {}
         if src.get('type') == 'group':
-            key, group = 'group:' + str(src.get('groupId')), True
+            key, group = str(src.get('groupId')), True
         elif src.get('type') == 'room':
-            key, group = 'room:' + str(src.get('roomId')), True
+            key, group = str(src.get('roomId')), True
         else:
-            key, group = 'private:' + str(src.get('userId')), False
+            key, group = str(src.get('userId')), False
         CURRENT['key'] = key; sender = _display_name(src)
         CURRENT.update({'key': key, 'name': sender, 'mentioned': False})
         st = _sm_ensure(key)
