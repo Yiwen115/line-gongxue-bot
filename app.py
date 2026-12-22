@@ -3719,5 +3719,130 @@ _sm_prev_ai_tone = ai
 def ai(prompt):
     return _sm_tone_guard(_sm_prev_ai_tone(prompt), prompt)
 
+if False:  # 啟動區塊已移到安靜層之後
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
+
+
+# ================= 安靜模式 reply_policy（完全安靜也不記錄） =================
+# 安靜不是第四種內容模式，不改變記憶分格。開啟後不回覆、不記錄、不呼叫 AI、不讀圖。
+# 唯一例外：結束安靜、取消安靜、可以說話了、討論模式、閒聊版、嚴謹版。
+SM_QUIET_ON = ('安靜模式', '開啟安靜模式', '開安靜模式', '先安靜', '不要說話', '閉嘴一下')
+SM_QUIET_OFF = ('結束安靜', '取消安靜', '可以說話了', '關閉安靜模式')
+if '安靜模式：打' not in HELP:
+    HELP = HELP.replace('提醒：', '安靜模式：打「安靜模式」，我完全安靜也不記錄；打「結束安靜」，我再回來。\n提醒：')
+_sm_prev_ensure_quiet = _sm_ensure
+def _sm_ensure(key=None):
+    st = _sm_prev_ensure_quiet(key)
+    st.setdefault('reply_policy', 'normal')
+    return st
+_sm_prev_will_think_quiet = _sm_will_think
+def _sm_will_think(clean, st, group, mentioned):
+    if st.get('reply_policy') == 'quiet' and clean not in SM_QUIET_OFF and not _sm_switch_target(clean):
+        return False
+    return _sm_prev_will_think_quiet(clean, st, group, mentioned)
+_sm_prev_handle_media_quiet = _sm_handle_media
+def _sm_handle_media(key, group, sender, kind, title, summary):
+    st = _sm_ensure(key)
+    if st.get('reply_policy') == 'quiet':
+        return None
+    return _sm_prev_handle_media_quiet(key, group, sender, kind, title, summary)
+_sm_prev_handle_quiet = handle
+def handle(text, group=False, sender=None, mentioned=None):
+    key = CURRENT.get('key', 'private')
+    sender = sender or CURRENT.get('name') or '組員'
+    st = _sm_ensure(key)
+    clean = _sm_clean_text(text)
+    if st.get('reply_policy') == 'quiet':
+        if clean in SM_QUIET_OFF:
+            st['reply_policy'] = 'normal'
+            _sm_sync(key, st)
+            _save_state(key)
+            return ('好，我回來了，現在是討論模式。平常安靜記錄，被@或打統整、目錄、分工、進度才回。', MODE_BUTTONS)
+        if _sm_switch_target(clean):
+            st['reply_policy'] = 'normal'
+            _sm_sync(key, st)
+            _save_state(key)
+            return _sm_prev_handle_quiet(text, group, sender, mentioned)
+        return None
+    if clean in SM_QUIET_ON:
+        if st.get('mode') == 'discussion':
+            st['reply_policy'] = 'quiet'
+            _sm_sync(key, st)
+            _save_state(key)
+            return '好，進入安靜模式，保留目前討論段落。我會完全安靜也不記錄，不回覆一般訊息、@或一般指令；打「結束安靜」或「討論模式」我再回來。'
+        _sm_switch(key, st, 'discussion')
+        st = _sm_ensure(key)
+        st['reply_policy'] = 'quiet'
+        _sm_sync(key, st)
+        _save_state(key)
+        return '好，切到討論模式並進入安靜模式，開新討論段落。我會完全安靜也不記錄，不回覆一般訊息、@或一般指令；打「結束安靜」或「討論模式」我再回來。'
+    if clean in SM_QUIET_OFF:
+        return ('目前沒有開啟安靜模式，我在。', MODE_BUTTONS)
+    return _sm_prev_handle_quiet(text, group, sender, mentioned)
+def _sm_webhook():
+    data = request.get_json(silent=True) or {}
+    for ev in data.get('events', []):
+        src = ev.get('source') or {}
+        if src.get('type') == 'group':
+            key, group = str(src.get('groupId')), True
+        elif src.get('type') == 'room':
+            key, group = str(src.get('roomId')), True
+        else:
+            key, group = str(src.get('userId')), False
+        CURRENT['key'] = key; sender = _display_name(src)
+        CURRENT.update({'key': key, 'name': sender, 'mentioned': False})
+        st = _sm_ensure(key)
+        quiet = st.get('reply_policy') == 'quiet'
+        proj = st['project_state']
+        if sender and sender not in proj.setdefault('members', []):
+            proj['members'].append(sender)
+        token = ev.get('replyToken')
+        if ev.get('type') in ('join', 'follow'):
+            if not quiet:
+                _send_result(token, key, (WELCOME, MODE_BUTTONS))
+            continue
+        if ev.get('type') == 'postback':
+            out = handle((ev.get('postback') or {}).get('data') or '', group, sender, True)
+            if out:
+                _send_result(token, key, out)
+            continue
+        if ev.get('type') != 'message':
+            continue
+        msg = ev.get('message') or {}
+        mtype = msg.get('type')
+        if quiet and mtype in ('image', 'file'):
+            continue
+        if mtype == 'text':
+            text = msg.get('text') or ''
+            mentionees = ((msg.get('mention') or {}).get('mentionees') or [])
+            mentioned = any(m.get('isSelf') for m in mentionees) or '@共學小幫手' in text or '@小幫手' in text
+            CURRENT['mentioned'] = mentioned
+            clean = _sm_clean_text(text)
+            if _sm_will_think(clean, st, group, mentioned):
+                _push_msg(key, '思考中，請稍等一下。')
+            out = handle(text, group, sender, mentioned)
+            if out:
+                _send_result(token, key, out)
+        elif mtype == 'image':
+            data_bytes, mime = _line_content(msg.get('id'))
+            summary = _vision_image(data_bytes, mime) or '已收到圖片，我先安靜記錄下來。'
+            out = _sm_handle_media(key, group, sender, '圖片', '圖片', _sm_clean_out(summary))
+            if out:
+                _send_result(token, key, out)
+        elif mtype == 'file':
+            _push_msg(key, '思考中，請稍等一下。')
+            data_bytes, mime = _line_content(msg.get('id'))
+            name = msg.get('fileName') or '檔案'
+            content = _file_text(data_bytes, name)
+            summary = _sm_media_summary(key, st, '檔案', name, content)
+            out = _sm_handle_media(key, group, sender, '檔案', name, summary)
+            if out:
+                _send_result(token, key, out)
+        if not quiet:
+            _save_state(key)
+    return jsonify({'ok': True})
+if 'app' in globals() and hasattr(app, 'view_functions') and 'webhook' in app.view_functions:
+    app.view_functions['webhook'] = _sm_webhook
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
