@@ -2083,3 +2083,101 @@ def webhook_record_fix():
   _send_result(token,handle(text,group))
  return jsonify({'ok':True})
 app.view_functions['webhook']=webhook_record_fix
+
+
+# 修正既有函式簽名：_send_result(tok,to,out)、_push_msg(to,text)、媒體函式回傳值
+def _push_msg(to,payload):
+ if isinstance(payload,tuple):
+  text=str(payload[0])
+  if '讀圖中' in text:
+   return
+  return _prev_push_guard(to,(_guard_output(text),payload[1]))
+ text=str(payload or '')
+ if '讀圖中' in text:
+  return
+ return _prev_push_guard(to,_guard_output(text))
+def _send_result(tok,to,out):
+ if isinstance(out,tuple):
+  out=(_guard_output(out[0]),out[1])
+ elif isinstance(out,str):
+  out=_guard_output(out)
+ return _prev_send_guard(tok,to,out)
+def webhook_record_fix():
+ body=request.get_json(silent=True) or {}
+ for ev in body.get('events',[]):
+  src=ev.get('source',{}) or {}
+  group=src.get('type') in ('group','room')
+  key=src.get('groupId') or src.get('roomId') or src.get('userId') or ('group' if group else 'private')
+  CURRENT['key']=key
+  CURRENT['uid']=src.get('userId','')
+  token=ev.get('replyToken','')
+  typ=ev.get('type')
+  if typ in ('join','follow'):
+   reply(token,WELCOME)
+   continue
+  if typ!='message':
+   continue
+  msg=ev.get('message',{}) or {}
+  mtype=msg.get('type')
+  name=_display_name(src)
+  CURRENT['name']=name
+  if mtype=='image':
+   data,ctype=_line_content(msg.get('id',''),8388608)
+   mime=(ctype.split(';')[0] if ctype else 'image/jpeg')
+   summary=_vision_image(data,mime)
+   if data and len(data)<8000000:
+    LAST_IMAGE_DATA[key]=(data,mime)
+   _set_last_media(key,'image',summary)
+   _remember(key,name+'：傳了圖片。'+(('圖片重點：'+summary) if summary else ''))
+   if not group:
+    _send_result(token,key,summary or '圖片我收到了，但重點讀不清楚。請再傳一次比較清楚的圖片。')
+   continue
+  if mtype=='file':
+   fname=msg.get('fileName','檔案')
+   _push_msg(key,'讀檔中，等等我一下，我整理檔案重點。')
+   data,ctype=_line_content(msg.get('id',''))
+   content=_file_text(data,fname) if data else ''
+   out=_summarize_source('檔案',fname,content) if content else '檔案讀不到文字。支援 txt、md、csv、json、pdf、docx、xlsx、pptx，換個格式再傳一次。'
+   _set_last_media(key,'file',out,fname)
+   _remember(key,name+'：傳了檔案 '+fname+'，內容整理：'+out)
+   _send_result(token,key,out)
+   continue
+  if mtype!='text':
+   continue
+  text=msg.get('text','')
+  clean=re.sub(r'@\S+','',text).strip(' ：:，,。！!？?')
+  _sanitize_segment(key)
+  _remember(key,name+'：'+text)
+  urls=re.findall(r'https?://[^\s]+',text)
+  link_cmd=any(w in clean for w in ('讀連結','整理連結','看連結','抓連結','讀網頁','整理網頁'))
+  if urls and not _is_record_command(clean) and ((not group) or link_cmd or clean==urls[0]):
+   url=urls[0].rstrip('，。！？)）]')
+   _push_msg(key,'讀連結中，等等我一下，我整理連結重點。')
+   out=_read_link(url)
+   _set_last_media(key,'link',out,url)
+   _remember(key,'連結整理：'+out)
+   _send_result(token,key,out)
+   continue
+  m=_get_last_media(key)
+  if m and not _is_record_command(clean) and not _is_image_request(clean):
+   try:
+    m['since']=int(m.get('since',0) or 0)+1
+    _save_state()
+   except Exception:
+    pass
+  mentionees=(msg.get('mention',{}) or {}).get('mentionees',[]) or []
+  mentioned_self=any(x.get('isSelf') for x in mentionees) or '@共學小幫手' in text or '@小幫手' in text
+  mode=GROUP_MODES.get(key,'discuss')
+  pending=bool(PENDING_TOPIC.get(key)) and _topic_like(clean)
+  will_reply=(not group) or mode=='chat' or mentioned_self or pending or _is_command(clean) or _is_record_command(clean) or _is_image_request(clean)
+  if not will_reply:
+   continue
+  long_cmd=(pending or any(clean==w or clean.startswith(w+' ') for w in LONG_TRIGGERS) or any(w in clean for w in LONG_TRIGGERS)) and not _is_record_command(clean) and not _is_image_request(clean)
+  if long_cmd:
+   word='統整中' if pending or any(w in clean for w in ('統整','分工','目錄','整理','誰做什麼')) else '思考中'
+   _push_msg(key,word+'，等等我一下，我抓上面內容整理。')
+  out=handle(text,group)
+  if out:
+   _send_result(token,key,out)
+ return jsonify(ok=True)
+app.view_functions['webhook']=webhook_record_fix
