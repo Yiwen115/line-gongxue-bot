@@ -3353,16 +3353,16 @@ def _sm_webhook():
             key, group = 'room:' + str(src.get('roomId')), True
         else:
             key, group = 'private:' + str(src.get('userId')), False
-        sender = _display_name(src, src.get('userId'))
+        CURRENT['key'] = key; sender = _display_name(src)
         CURRENT.update({'key': key, 'name': sender, 'mentioned': False})
         st = _sm_ensure(key)
         proj = st['project_state']
         if sender and sender not in proj.setdefault('members', []):
             proj['members'].append(sender)
-        MEMBERS[key] = list(proj.get('members') or [])
+        pass  # MEMBERS 保留 name->uid 對照供真標記，不覆蓋
         token = ev.get('replyToken')
         if ev.get('type') in ('join', 'follow'):
-            reply(token, WELCOME, MODE_BUTTONS)
+            _send_result(token, key, (WELCOME, MODE_BUTTONS))
             _save_state(key)
             continue
         if ev.get('type') == 'postback':
