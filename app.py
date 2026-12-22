@@ -92,7 +92,7 @@ def webhook():
         if typ in ('follow','join'): reply(e.get('replyToken'),WELCOME)
         elif typ=='message' and e.get('message',{}).get('type')=='text': reply(e.get('replyToken'),handle(e['message'].get('text',''),group))
     return jsonify(ok=True)
-if False:  # 啟動區塊已移到檔案結尾，確保狀態機層先接管 webhook app.run(host='0.0.0.0',port=int(os.environ.get('PORT','10000')))
+if False: pass  # 啟動區塊已移到檔案結尾，確保狀態機層先接管 webhook app.run(host='0.0.0.0',port=int(os.environ.get('PORT','10000')))
 
 # 歡迎訊息與 ADHD 說明定版
 HELP=HELP.replace('潤詞記得私訊 不要在群組貼原句','潤詞記得私訊 不要在群組貼原句\n\n✧ 認識 ADHD ✧\n注意力切換 起步困難 思緒跳躍時\n我會先問你 怎麼做對你比較有幫助\n不貼標籤 也不是診斷或治療\n陪跑可以拆小步 一次只做一件事 ♡')
