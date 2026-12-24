@@ -5405,5 +5405,65 @@ def handle(text, group=False, sender=None, mentioned=False):
         return (txt, buttons)
     return txt
 
+# ===== 2026-12-24 簡化測試修正 =====
+_dx_prev_plain = _dx_plain
+def _dx_plain(t):
+    lines = []
+    for line in str(t or '').splitlines():
+        if any(w in line for w in ('重點整理', '已確認事項', '待確認事項', '競賽規格', '五大部分')):
+            continue
+        lines.append(line)
+    out = _dx_prev_plain('\n'.join(lines))
+    # 進度時間/精力行含先休息也要保留
+    if '現在有多少時間' in str(t or '') and '現在有多少時間' not in out:
+        out += '\n現在有多少時間/精力？回 1=5分鐘，2=15分鐘，3=先休息'
+    return out
+
+_dx_prev_strip2 = _dx_strip_sources
+def _dx_strip_sources(out):
+    try:
+        proj = _sm_ensure(CURRENT.get('key')).get('project_state') or {}
+        if proj.get('_exporting'):
+            return str(out or '')
+    except Exception:
+        pass
+    return _dx_prev_strip2(out)
+
+_dx_prev_summary_simple = _dx_summary
+def _dx_summary(st, sender):
+    # 不用會濾掉待確認段的模板過濾
+    ctx = _dx_ctx(st, 60)
+    if not ctx.strip():
+        return '目前還沒有討論內容，先聊幾句再統整。'
+    out = ai('把討論統整成三段：決策、待確認、下一步。每段最多3點，每點一句。不要重述規格，不要markdown。格式：決策：\n- ...\n待確認：\n- ...\n下一步：\n- ...\n討論：\n' + ctx[-4000:])
+    cleaned = _dx_plain(out or '')
+    if not cleaned or '決策' not in cleaned or '待確認' not in cleaned:
+        return _dx_prev_summary_simple(st, sender)
+    result, count = [], 0
+    for line in cleaned.splitlines():
+        if _sm_re.match(r'^(決策|待確認|下一步)[:：]?$', line.strip()):
+            result.append(line.strip().rstrip('：:') + '：'); count = 0; continue
+        if line.strip().startswith('-'):
+            count += 1
+            if count > 3:
+                continue
+        result.append(line)
+    text = '\n'.join(result).strip()
+    st['project_state']['summary'] = text
+    _sm_sync(st)
+    return text
+
+_dx_handle_v12 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    if clean.startswith('匯出'):
+        st['project_state']['_exporting'] = True
+        try:
+            return _dx_handle_v12(text, group, sender, mentioned)
+        finally:
+            st['project_state'].pop('_exporting', None)
+    return _dx_handle_v12(text, group, sender, mentioned)
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
