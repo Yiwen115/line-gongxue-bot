@@ -4702,5 +4702,54 @@ def handle(text, group=False, sender=None, mentioned=False):
         return _dx_direct_answer(st, clean, sender, '討論模式')
     return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
 
+# ===== 2026-12-24 相容修正2：同步/安靜/記錄/圖片數字 =====
+_dx_prev_sync = _sm_sync
+def _sm_sync(*args):
+    if len(args) == 1:
+        return _dx_prev_sync(CURRENT.get('key'), args[0])
+    return _dx_prev_sync(*args)
+
+_dx_prev_parse_items = _dx_parse_items
+def _dx_parse_items(text):
+    items = _dx_prev_parse_items(text)
+    if items:
+        return items
+    for raw in str(text or '').splitlines():
+        line = raw.strip()
+        m = _sm_re.match(r'^[・✿\-•]\s*(.+)$', line)
+        if m:
+            item = m.group(1).strip()
+            if item and not any(w in item for w in ('報告目錄', '確認目錄', '修改目錄', '回我', '確認後')) and item not in items:
+                items.append(item)
+    return items
+
+try:
+    _dx_prev_vision = _vision_image
+    def _vision_image(*args, **kwargs):
+        out = _dx_prev_vision(*args, **kwargs)
+        return _dx_fix_numbers(_dx_rename(out)) if out else out
+except Exception:
+    pass
+try:
+    _dx_prev_media_summary = _sm_media_summary
+    def _sm_media_summary(*args, **kwargs):
+        out = _dx_prev_media_summary(*args, **kwargs)
+        return _dx_fix_numbers(_dx_rename(out)) if out else out
+except Exception:
+    pass
+
+_dx_handle_v2 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    compact = _sm_re.sub(r'\s+', '', clean)
+    # 安靜模式開/關一律走既有流程（被@或私訊也一樣）
+    if compact in SM_QUIET_ON or compact in SM_QUIET_OFF:
+        return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+    # 討論模式的「記錄一下」是既有記錄功能；只有 AI問答裡才是採用回答
+    if (st.get('mode') or 'discussion') == 'discussion' and clean.startswith(('記錄一下', '記下來')) and '採用' not in clean and '放進討論' not in clean:
+        return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+    return _dx_handle_v2(text, group, sender, mentioned)
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
