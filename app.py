@@ -5029,5 +5029,151 @@ def handle(text, group=False, sender=None, mentioned=False):
             res = (full, res[1]) if isinstance(res, tuple) else full
     return res
 
+# ===== 2026-12-24 簡化重整：短、清楚、少按鈕 =====
+HELP = ('共學小幫手\n'
+        '討論模式：平常安靜記錄，@我直接問。\n'
+        '專案指令：討論統整、報告目錄、智慧分工、任務進度、修改目錄、修改分工、確認目錄。\n'
+        'AI問答：不用@，直接問；想內容直接問，查規則數據會附來源。說「採用這個」才放進討論。\n'
+        '閒聊版：自然聊天。安靜模式：完全不回也不記錄，說「關閉安靜模式」恢復。\n'
+        '潤詞：打「潤詞：內容」。匯出：打「匯出Word」或「匯出PDF」。')
+WELCOME = '嗨，我是共學小幫手。討論模式@我直接問；打「AI問答」不用@；打「使用說明」看指令。'
+
+def _dx_plain(t):
+    t = str(t or '')
+    t = _sm_re.sub(r'\*\*(.+?)\*\*', r'\1', t)
+    t = _sm_re.sub(r'__(.+?)__', r'\1', t)
+    t = t.replace('**', '').replace('__', '').replace('`', '')
+    lines = []
+    for raw in t.splitlines():
+        line = raw.strip()
+        line = _sm_re.sub(r'^#{1,6}\s*', '', line)
+        line = _sm_re.sub(r'^>\s*', '', line)
+        if _sm_re.match(r'^-{3,}$', line):
+            continue
+        line = line.strip('📌📑👥📈✿✧♡⋆・ ')
+        if any(w in line for w in ('下一步陪跑', '休息一下', '先休息', '陪跑')):
+            continue
+        if _sm_re.match(r'^(要我|需要我|要不要我).*(嗎|？|\?)$', line):
+            continue
+        lines.append(line)
+    out, seen = [], set()
+    for line in lines:
+        if not line:
+            continue
+        key = _sm_re.sub(r'\s+', '', line)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(line)
+    return '\n'.join(out).strip()
+
+def _dx_cap(t, max_lines, max_chars):
+    lines = [x for x in str(t or '').splitlines() if x.strip()]
+    # 保留來源段
+    src_idx = None
+    for i, line in enumerate(lines):
+        if _sm_re.match(r'^(來源|參考來源|資料來源)[:：]?$', line.strip()):
+            src_idx = i
+            break
+    if src_idx is not None:
+        body = lines[:src_idx][:max_lines]
+        src = lines[src_idx:src_idx + 4]
+        t = '\n'.join(body + src)
+    else:
+        t = '\n'.join(lines[:max_lines])
+    if len(t) > max_chars:
+        cut = t[:max_chars]
+        t = cut.rsplit('\n', 1)[0] if '\n' in cut else cut
+    return t.strip()
+
+def _dx_summary(st, sender):
+    ctx = _dx_ctx(st, 60)
+    if not ctx.strip():
+        return '目前還沒有討論內容，先聊幾句再統整。'
+    prompt = ('把討論統整成三段：決策、待確認、下一步。每段最多3點，每點一句話。'
+              '只列真的有提到的，不要重述競賽規格或背景，不要捏造組員，不要休息陪跑句，不要markdown。'
+              '格式：決策：\n- ...\n待確認：\n- ...\n下一步：\n- ...\n討論：\n%s') % ctx[-4000:]
+    out = ai(prompt)
+    cleaned = _dx_plain(_dx_filter_lines(out or '', user='討論統整'))
+    if not cleaned or '決策' not in cleaned:
+        msgs = [m for m in _dx_msgs(st) if isinstance(m, dict) and str(m.get('text') or '').strip()]
+        decisions, pending = [], []
+        for m in msgs:
+            text = str(m.get('text') or '').strip()
+            if any(w in text for w in ('討論統整', '統整一下', '修改目錄', '修改分工', '競賽規格')):
+                continue
+            if '？' in text or '?' in text or '是不是' in text:
+                pending.append(text[:80])
+            else:
+                decisions.append(text[:80])
+        proj = st['project_state']
+        nxt = '確認目錄後分工' if proj.get('pending_outline') and not proj.get('outline_confirmed') else ('確認分工' if proj.get('pending_assignment') else '依目前目錄往下做')
+        parts = ['決策：'] + ['- ' + x for x in decisions[-3:]] + ['待確認：'] + ['- ' + x for x in pending[-3:]] + ['下一步：', '- ' + nxt]
+        cleaned = '\n'.join(parts)
+    # 每段最多3點
+    result, count = [], 0
+    for line in cleaned.splitlines():
+        if _sm_re.match(r'^(決策|待確認|下一步)[:：]?$', line.strip()):
+            result.append(line.strip().rstrip('：:') + '：')
+            count = 0
+            continue
+        if line.strip().startswith('-'):
+            count += 1
+            if count > 3:
+                continue
+        result.append(line)
+    text = '\n'.join(result).strip()
+    st['project_state']['summary'] = text
+    _sm_sync(st)
+    return _dx_plain(_dx_clean_text_out(text, st, sender, '討論統整'))
+
+_dx_prev_ai_simple = ai
+def ai(prompt):
+    p = str(prompt or '') + '\n回覆要短而清楚：是非題1到3句，一般問題2到5句，列點不超過必要。不要markdown符號，不要固定模板，不要重述背景規格，不要休息陪跑句，符號少量。'
+    return _dx_prev_ai_simple(p)
+
+_dx_handle_v7 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    mode = st.get('mode') or 'discussion'
+    cat, kind, arg = _sm_classify(clean, st)
+    if cat == 'explicit' and kind == 'help' and st.get('reply_policy') != 'quiet':
+        return HELP
+    res = _dx_handle_v7(text, group, sender, mentioned)
+    if not res:
+        return res
+    buttons = []
+    txt = res
+    if isinstance(res, tuple):
+        txt, buttons = res[0], list(res[1] or [])
+    if not isinstance(txt, str):
+        return res
+    txt = _dx_plain(txt)
+    # 長度依情境
+    if kind in ('export', 'export_word', 'export_pdf') or clean.startswith('匯出'):
+        pass
+    elif clean.startswith('潤詞'):
+        txt = _dx_cap(txt, 14, 900)
+    elif _dx_is_yesno(clean):
+        txt = _dx_cap(txt, 3, 360)
+    elif mode == 'casual':
+        txt = _dx_cap(txt, 3, 300)
+    elif any(w in clean for w in ('架構', '建議', '需要什麼內容', '需要有什麼內容', '大綱')):
+        txt = _dx_cap(txt, 10, 800)
+    elif kind == 'summary':
+        txt = _dx_cap(txt, 14, 900)
+    elif cat in ('core', 'explicit', 'switch'):
+        txt = _dx_cap(txt, 12, 900)
+    else:
+        txt = _dx_cap(txt, 8, 650)
+    # 按鈕只留目錄/分工確認，其他不推選單
+    keep_buttons = []
+    if any(w in txt for w in ('目錄（待確認）', '分工（待確認）')) or kind in ('outline', 'assignment', 'modify_outline', 'modify_assignment', 'confirm_outline'):
+        keep_buttons = [b for b in buttons if isinstance(b, (list, tuple)) and len(b) >= 2 and any(w in str(b[0]) for w in ('確認目錄', '修改目錄', '確認分工', '修改分工'))]
+    if keep_buttons:
+        return (txt, keep_buttons)
+    return txt
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
