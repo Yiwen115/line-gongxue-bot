@@ -5794,3 +5794,5 @@ try: WELCOME=_pf_scrub_visible(WELCOME)
 except Exception: pass
 try: HELP=_pf_scrub_visible(HELP)
 except Exception: pass
+from pending_fix import install as _dx2_install
+_dx2_install(app,globals())
