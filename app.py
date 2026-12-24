@@ -4458,5 +4458,249 @@ def handle(text, group=False, sender=None, mentioned=False):
         return _dx_direct_answer(st, clean, sender, '討論模式')
     return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
 
+# ===== 2026-12-24 相容修正：既有函式簽名與 discussion_current 結構 =====
+def _dx_msgs(st):
+    cur = st.get('discussion_current')
+    if isinstance(cur, dict):
+        return list(cur.get('messages') or [])
+    if isinstance(cur, list):
+        return list(cur)
+    return []
+
+def _dx_append_discussion(st, sender, text):
+    _sm_append(CURRENT.get('key'), st, 'discussion_current', sender or '組員', text)
+
+def _dx_known_members(st, sender=None):
+    proj = st.get('project_state') or {}
+    names = []
+    def add(n):
+        n = str(n or '').strip()
+        if n and n not in _DX_FAKE_NAMES and n not in names:
+            names.append(n)
+    for m in _dx_msgs(st):
+        if isinstance(m, dict):
+            add(m.get('sender'))
+    for n in (proj.get('members') or []):
+        add(n)
+    try:
+        for n in ((MEMBERS.get(CURRENT.get('key')) or {}).keys()):
+            add(n)
+    except Exception:
+        pass
+    add(sender)
+    cons = proj.get('constraints') or {}
+    if cons.get('member_count') == 2:
+        names = names[:2]
+    return names
+
+def _dx_ctx(st, limit=40):
+    msgs = _dx_msgs(st)[-limit:]
+    return '\n'.join('%s：%s' % (m.get('sender') or '組員', m.get('text') or '') for m in msgs if isinstance(m, dict) and str(m.get('text') or '').strip())
+
+def _dx_make_assignment(st, sender=None):
+    proj = st['project_state']
+    items = _dx_outline_items(st) or ['整理目前討論內容']
+    known = _dx_known_members(st, sender)
+    cons = proj.get('constraints') or {}
+    together = bool(cons.get('together') or cons.get('no_third'))
+    lines = ['👥 智慧分工（待確認）']
+    if together:
+        if len(known) >= 2:
+            who = '@%s @%s 共同整理' % (known[0], known[1])
+        elif len(known) == 1:
+            who = '@%s 與待確認的另一位共同整理' % known[0]
+        else:
+            who = '待確認（兩人共同整理）'
+        for item in items:
+            lines.append('%s：%s' % (who, item))
+    elif not known:
+        for item in items:
+            lines.append('待確認：%s' % item)
+    else:
+        msgs = _dx_msgs(st)
+        for idx, item in enumerate(items):
+            best, best_score = known[idx % len(known)], -1
+            for name in known:
+                score = 0
+                for m in msgs:
+                    if isinstance(m, dict) and m.get('sender') == name:
+                        text = str(m.get('text') or '')
+                        score += sum(1 for w in _sm_re.split(r'[、，。：:；;\s/]+', item) if len(w) >= 2 and w in text)
+                if score > best_score:
+                    best, best_score = name, score
+            lines.append('@%s：%s' % (best, item))
+    lines.append('確認後我再拆任務；要改直接打修改內容就好。')
+    text = '\n'.join(lines)
+    proj['assignments'] = text
+    proj['pending_assignment'] = True
+    proj['stage'] = 'assignment'
+    _sm_sync(st)
+    return text
+
+def _sm_classify(clean, st, group=False, mentioned=False):
+    s = _sm_re.sub(r'\s+', '', str(clean or ''))
+    if _sm_re.match(r'^(切到|切換到|切換|開啟|開|回到|進入)?(AI問答|AI問答模式|問答模式)$', s, _sm_re.I):
+        return ('switch', 'rigorous', '')
+    return _dx_prev_classify(clean, st)
+
+def _sm_will_think(clean, st, group=False, mentioned=False):
+    try:
+        cat, kind, arg = _sm_classify(clean, st)
+    except Exception:
+        return False
+    return (cat == 'core' and kind == 'summary') or (cat == 'explicit' and kind in ('search', 'search_import', 'tft_search'))
+
+def _sm_make_outline(key, st, supplement=''):
+    out = _dx_prev_make_outline(key, st, supplement)
+    text = out[0] if isinstance(out, tuple) else out
+    buttons = out[1] if isinstance(out, tuple) and len(out) > 1 else [('確認目錄', '確認目錄'), ('修改目錄', '修改目錄')]
+    items = _dx_parse_items(text)
+    if items:
+        proj = st['project_state']
+        deleted = proj.get('deleted_outline_items') or []
+        kept = [x for x in items if not any(str(d).strip() and _sm_re.sub(r'[\s、，。：:；;（）()]', '', str(d)) in _sm_re.sub(r'[\s、，。：:；;（）()]', '', x) for d in deleted)]
+        if kept:
+            return (_dx_store_outline(st, kept), buttons)
+    return (_dx_fix_numbers(_dx_rename(text)), buttons)
+
+def _sm_make_assignment(key, st, supplement=''):
+    return (_dx_make_assignment(st), [('確認分工', '確認分工'), ('修改分工', '修改分工')])
+
+def _dx_summary(st, sender):
+    ctx = _dx_ctx(st, 60)
+    if not ctx.strip():
+        return '目前討論段落還沒有內容可以統整，先聊幾句再打「討論統整」。'
+    prompt = ('把下面討論統整成最多8個條列，只留新資訊與已做的決策，去重。'
+              '不要重複競賽規格、五大部分、時程，不要用已確認事項/待確認事項/下一步陪跑模板，不要加休息或陪跑句。'
+              '不要捏造組員或@未發言的人。數字用阿拉伯數字。格式第一行「📌 討論統整」，之後每行一個重點。\n討論：\n%s') % ctx[-4000:]
+    out = ai(prompt)
+    cleaned = _dx_filter_lines(out or '', user='討論統整')
+    body = [x for x in cleaned.splitlines() if x.strip() and '討論統整' not in x]
+    if not body:
+        seen, body = set(), []
+        for m in _dx_msgs(st):
+            if not isinstance(m, dict):
+                continue
+            text = str(m.get('text') or '').strip()
+            if not text or text in seen or any(w in text for w in ('討論統整', '統整一下', '修改目錄', '修改分工', '競賽規格')):
+                continue
+            seen.add(text)
+            body.append('・%s：%s' % (m.get('sender') or '組員', text[:120]))
+        body = body[-8:]
+    text = '📌 討論統整\n' + '\n'.join(body[:8])
+    st['project_state']['summary'] = text
+    _sm_sync(st)
+    return _dx_clean_text_out(text, st, sender, '討論統整')
+
+def _dx_drop_deleted_lines(st, text):
+    deleted = (st.get('project_state') or {}).get('deleted_outline_items') or []
+    if not deleted or not text:
+        return text
+    kept = []
+    for line in str(text).splitlines():
+        norm = _sm_re.sub(r'[\s、，。：:；;（）()]', '', line)
+        if any(str(d).strip() and _sm_re.sub(r'[\s、，。：:；;（）()]', '', str(d)) in norm for d in deleted):
+            continue
+        kept.append(line)
+    return '\n'.join(kept)
+
+def _sm_do_core(key, st, kind, arg, sender):
+    proj = st['project_state']
+    if kind == 'summary':
+        return (_dx_summary(st, sender), MODE_BUTTONS)
+    if kind == 'progress':
+        return (_dx_progress(st, sender), MODE_BUTTONS)
+    if kind in ('assignment', 'confirm_assignment') and proj.get('pending_outline') and not proj.get('outline_confirmed') and _dx_outline_items(st):
+        return (_dx_outline_text(_dx_outline_items(st)) + '\n先確認目錄，我再分工。', [('確認目錄', '確認目錄'), ('修改目錄', '修改目錄')])
+    if kind == 'assignment':
+        return (_dx_make_assignment(st, sender), [('確認分工', '確認分工'), ('修改分工', '修改分工')])
+    if kind == 'confirm_outline':
+        proj['outline_confirmed'] = True
+        proj['pending_outline'] = False
+    out = _dx_prev_core(key, st, kind, arg, sender)
+    if kind == 'outline':
+        proj['outline_confirmed'] = False
+    if isinstance(out, tuple):
+        cleaned = _dx_clean_result(out, st, sender, kind)
+        return (_dx_drop_deleted_lines(st, cleaned[0]), cleaned[1])
+    return _dx_drop_deleted_lines(st, _dx_clean_text_out(out, st, sender, kind)) if out else out
+
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    proj = st['project_state']
+    if 'ai_qa_recent' not in st:
+        st['ai_qa_recent'] = list(st.get('rigorous_recent') or [])
+    clean = _sm_clean_text(text)
+    compact = _sm_re.sub(r'\s+', '', clean)
+    mode = st.get('mode') or 'discussion'
+    quiet = st.get('reply_policy') == 'quiet'
+    to_ai = bool(_sm_re.match(r'^(切到|切換到|切換|開啟|開|回到|進入)?(AI問答|AI問答模式|問答模式|嚴謹版|嚴謹模式|認真版|查資料嚴謹版)$', compact, _sm_re.I))
+    if quiet and not to_ai:
+        return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+    if quiet and to_ai:
+        st['reply_policy'] = 'normal'
+    if any(w in clean for w in ('採用這個', '放進討論', '記錄一下', '記下來')) and mode in ('rigorous', 'discussion'):
+        extra = _sm_re.sub(r'^.*?(記錄一下|記下來)\s*[:：]?\s*', '', clean) if any(w in clean for w in ('記錄一下', '記下來')) else ''
+        content = extra.strip() if len(extra.strip()) >= 4 and extra.strip() != clean else (proj.get('ai_qa_last_answer') or '')
+        if content:
+            if not any(isinstance(m, dict) and m.get('text') == content for m in _dx_msgs(st)):
+                _dx_append_discussion(st, 'AI問答（已採用）', content)
+            return ('好，已放進討論段落，之後統整會納入。', MODE_BUTTONS)
+        return ('目前還沒有可以採用的AI問答回答，先問我一個問題。', MODE_BUTTONS)
+    if to_ai:
+        if mode != 'rigorous':
+            proj['ai_qa_from'] = mode
+        st['mode'] = 'rigorous'
+        proj['pending_action'] = ''
+        _sm_sync(st)
+        src = '我可以參考目前討論段落幫你想內容，回答先只留在AI問答；說「採用這個」才會放進討論。' if proj.get('ai_qa_from') == 'discussion' else '直接問我就好，我會幫忙想內容、給建議、補架構；事實查證也可以，來源有問才附。'
+        return ('已切到AI問答。' + src + '想回去打「討論模式」。', MODE_BUTTONS)
+    if compact in ('討論模式', '切到討論模式', '回到討論模式', '切換討論模式') and mode == 'rigorous' and proj.get('ai_qa_from') == 'discussion':
+        st['mode'] = 'discussion'
+        return ('已切回討論模式，原討論段落還在，沒有封存。', MODE_BUTTONS)
+    pending0 = proj.get('pending_action') or ''
+    if pending0 in ('modify_outline', 'modify_assignment') and (_dx_is_question(clean) or compact in ('確認目錄', '確認分工', '討論統整', '統整一下', '任務進度', '智慧分工', '報告目錄') or clean.startswith(('匯出', '潤詞', '安靜模式', '閒聊版', 'AI問答', '嚴謹版'))):
+        proj['pending_action'] = ''
+    cat, kind, arg = _sm_classify(clean, st)
+    if mode == 'discussion' and any(w in clean for w in ('沒有第三個組員', '沒有第三人', '只有兩個人', '只有2個人', '東西會一起整理', '我們一起整理')):
+        cons = proj.setdefault('constraints', {})
+        cons.update({'member_count': 2, 'no_third': True, 'together': True})
+        _dx_append_discussion(st, sender, clean)
+        if proj.get('assignments') or proj.get('pending_assignment') or pending0 == 'modify_assignment' or '分工' in clean:
+            proj['pending_action'] = 'modify_assignment'
+            return _dx_edit_assignment(st, clean, sender)
+        return ('記住了：只有兩個人，東西一起整理，之後分工不會再出現第三個人。', MODE_BUTTONS)
+    if mode == 'discussion' and cat == 'core' and kind in ('modify_outline', 'modify_assignment'):
+        _dx_append_discussion(st, sender, clean)
+        detail = str(arg or '').strip(' ，,。')
+        if kind == 'modify_outline':
+            if detail and detail not in ('修改目錄',):
+                return _dx_edit_outline(st, detail, sender)
+            proj['pending_action'] = 'modify_outline'
+            _sm_sync(st)
+            items = _dx_outline_items(st)
+            if items:
+                return (_dx_outline_text(items) + '\n直接打要怎麼改就好，例如「第三點刪除」。', [('確認目錄', '確認目錄'), ('修改目錄', '修改目錄')])
+            return ('目前還沒有目錄，先打「報告目錄」我排一版。', [('報告目錄', '報告目錄')])
+        if detail and detail not in ('修改分工',):
+            return _dx_edit_assignment(st, detail, sender)
+        proj['pending_action'] = 'modify_assignment'
+        _sm_sync(st)
+        current = proj.get('assignments') or _dx_make_assignment(st, sender)
+        return (current + '\n直接打要怎麼改就好。', [('確認分工', '確認分工'), ('修改分工', '修改分工')])
+    if mode == 'discussion' and _dx_outline_items(st) and (_sm_re.search(r'第\s*[一二三四五六七八九十\d]+\s*(?:點|項|段)?\s*(?:刪掉|刪除|不要)', clean) or _sm_re.search(r'(?:只要|只留)(?:目錄)?\s*[一二三四五六七八九十]{2,}', clean) or '整段刪除' in clean):
+        _dx_append_discussion(st, sender, clean)
+        return _dx_edit_outline(st, clean, sender)
+    if cat in ('core', 'explicit', 'switch'):
+        return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+    if mode == 'rigorous':
+        if any(w in clean for w in ('查證', '附來源', '來源連結', '查一下', '最新消息')):
+            return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+        return _dx_ai_qa_answer(st, clean, sender)
+    if mode == 'discussion' and (mentioned or not group):
+        _dx_append_discussion(st, sender, clean)
+        return _dx_direct_answer(st, clean, sender, '討論模式')
+    return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
