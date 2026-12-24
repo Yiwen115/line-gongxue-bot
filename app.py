@@ -5766,3 +5766,31 @@ def handle(text,group=False,sender=None,mentioned=False):
 §return result
 '''
 exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC5.splitlines()),globals())
+_pf_prev_handle6=handle
+_PF_SRC6=r'''
+def _pf_scrub_visible(text):
+§if not isinstance(text,str): return text
+§out=text
+§out=re.sub(r'♡\s*我在\s*♡?\s*\n?','',out)
+§out=out.replace('♡我在','').replace('我在，','').replace('我在,','')
+§out=re.sub(r'(?m)^我在[。！!]?\s*\n?','',out)
+§out=out.replace('嚴謹版','AI問答').replace('認識共學','認識ADHD')
+§out=re.sub(r'[^\n]*簡短版[^\n]*\n?','',out)
+§out=re.sub(r'[^\n]*匿名進度[^\n]*\n?','',out)
+§out=_pf_fix_names(_pf_strip_banned(out),'')
+§return out.strip() if out.strip() else text
+def handle(text,group=False,sender=None,mentioned=False):
+§result=_pf_prev_handle6(text,group,sender,mentioned)
+§if isinstance(result,tuple) and result:
+§§btns=result[1] if len(result)>1 else []
+§§try: btns=[(_pf_scrub_visible(str(a)),_pf_scrub_visible(str(b))) if isinstance((a:=x[0]),str) else x for x in btns]
+§§except Exception: pass
+§§return (_pf_scrub_visible(str(result[0])),btns)+tuple(result[2:])
+§if isinstance(result,str): return _pf_scrub_visible(result)
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC6.splitlines()),globals())
+try: WELCOME=_pf_scrub_visible(WELCOME)
+except Exception: pass
+try: HELP=_pf_scrub_visible(HELP)
+except Exception: pass
