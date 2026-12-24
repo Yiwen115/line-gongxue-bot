@@ -728,3 +728,15 @@ def _v2_install(app,G):
 _orig_install_v1=install
 def install(app,G):
  _orig_install_v1(app,G);_v2_install(app,G)
+_install_v2_prev=install
+def install(app,G):
+ _ens=G.get('_sm_ensure')
+ if _ens:
+  def _ens2(key,_e=_ens):
+   r=_e(key)
+   if isinstance(r,tuple): return r
+   p=r.get('project_state') if isinstance(r,dict) else None
+   if not isinstance(p,dict): p={};r['project_state']=p
+   return r,p
+  G['_sm_ensure']=_ens2
+ _install_v2_prev(app,G)
