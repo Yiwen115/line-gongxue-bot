@@ -4751,5 +4751,64 @@ def handle(text, group=False, sender=None, mentioned=False):
         return _dx_clean_result(_dx_prev_handle(text, group, sender, mentioned), st, sender, clean)
     return _dx_handle_v2(text, group, sender, mentioned)
 
+# ===== 2026-12-24 實測修正：是非題證據/刪點語法/分工平衡 =====
+def _dx_yesno_determination(clean, ctx):
+    lines = [x for x in str(ctx or '').splitlines() if clean not in x]
+    ctx2 = '\n'.join(lines)
+    topic = clean
+    for w in ('這是不是', '是不是', '有沒有', '要不要', '是否', '有要', '需要嗎', '可以嗎', '會不會', '請問', '這', '嗎', '？', '?'):
+        topic = topic.replace(w, '')
+    topic = topic.strip(' ，。')
+    keys = [topic] if len(topic) >= 2 else []
+    for w in ('鏡頭辨識', '影像辨識', '辨識', '鏡頭'):
+        if w in clean and w not in keys:
+            keys.append(w)
+    for k in keys:
+        if k and k in ctx2:
+            neg = any((x + k) in ctx2 or (k + x) in ctx2 for x in ('不用', '不要', '沒有', '不做', '取消'))
+            if neg:
+                return '不是，目前討論寫的是不用%s。' % k
+            return '是，目前討論有提到%s。' % k
+    return '目前還沒決定，討論裡還沒寫到%s。' % (topic or '這一點')
+
+_dx_prev_edit_outline = _dx_edit_outline
+def _dx_edit_outline(st, instruction, sender):
+    text = _sm_re.sub(r'第\s*([一二三四五六七八九十\d]+)\s*(?:點|項|段)?\s*(?:可以|可|就|整段)?\s*(?:刪掉|刪除|不要|移除)', r'第\1點刪除', str(instruction or ''))
+    text = _sm_re.sub(r'^([一二三四五六七八九十])、?\s*(?:整段)?\s*(?:可以)?\s*(?:刪掉|刪除|不要)', r'第\1點刪除', text)
+    return _dx_prev_edit_outline(st, text, sender)
+
+_dx_prev_make_assignment_dx = _dx_make_assignment
+def _dx_make_assignment(st, sender=None):
+    proj = st['project_state']
+    cons = proj.get('constraints') or {}
+    if cons.get('together') or cons.get('no_third'):
+        return _dx_prev_make_assignment_dx(st, sender)
+    items = _dx_outline_items(st) or ['整理目前討論內容']
+    known = _dx_known_members(st, sender)
+    if len(known) < 2:
+        return _dx_prev_make_assignment_dx(st, sender)
+    msgs = _dx_msgs(st)
+    counts = {n: 0 for n in known}
+    lines = ['👥 智慧分工（待確認）']
+    for idx, item in enumerate(items):
+        best, best_score = known[idx % len(known)], -999
+        for name in known:
+            score = -counts[name] * 3
+            for m in msgs:
+                if isinstance(m, dict) and m.get('sender') == name:
+                    text = str(m.get('text') or '')
+                    score += sum(1 for w in _sm_re.split(r'[、，。：:；;\s/]+', item) if len(w) >= 2 and w in text)
+            if score > best_score:
+                best, best_score = name, score
+        counts[best] += 1
+        lines.append('@%s：%s' % (best, item))
+    lines.append('確認後我再拆任務；要改直接打修改內容就好。')
+    text = '\n'.join(lines)
+    proj['assignments'] = text
+    proj['pending_assignment'] = True
+    proj['stage'] = 'assignment'
+    _sm_sync(st)
+    return text
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
