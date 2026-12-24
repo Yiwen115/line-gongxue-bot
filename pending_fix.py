@@ -740,3 +740,26 @@ def install(app,G):
    return r,p
   G['_sm_ensure']=_ens2
  _install_v2_prev(app,G)
+def install(app,G):
+ if '_ens_orig' not in G: G['_ens_orig']=G.get('_sm_ensure')
+ _e=G['_ens_orig']
+ def _ens2(key):
+  r=_e(key)
+  if isinstance(r,tuple): return r
+  import inspect;fr=inspect.currentframe().f_back;code=fr.f_code if fr else None
+  if code and code.co_name=='ctx' and code.co_firstlineno>380:
+   p=r.get('project_state') if isinstance(r,dict) else None
+   if not isinstance(p,dict): p={};r['project_state']=p
+   return r,p
+  return r
+ G['_sm_ensure']=_ens2
+ _orig_install_v1(app,G);_v2_install(app,G)
+ def _wrap5():
+  if G.get('_v2_wrapped') and not G.get('_v2_wrapped5') and 'handle' in G:
+   _h=G['handle']
+   def h5(*a,**kw):
+    r=_h(*a,**kw)
+    if isinstance(r,(list,tuple)) and r and isinstance(r[0],str): return (r[0].replace('抽籤結果（待確認）：','抽籤結果（待確認）'),)+tuple(r[1:])
+    return r
+   G['handle']=h5;G['_v2_wrapped5']=True
+ app.before_request(_wrap5)
