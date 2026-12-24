@@ -321,3 +321,17 @@ class _G(dict):
         return k in s._real
 def install(app, G):
     _orig_install(app, _G(G))
+
+
+# Keep @names and question marks intact: only strip bot mention.
+class _G2(_G):
+    def __getitem__(s, k):
+        if k == '_sm_clean_text':
+            return lambda t: re.sub(r'@(?:共學小幫手|小幫手)', '', t or '').strip()
+        return super().__getitem__(k)
+    def get(s, k, d=None):
+        if k == '_sm_clean_text':
+            return s[k]
+        return super().get(k, d)
+def install(app, G):
+    _orig_install(app, _G2(G))
