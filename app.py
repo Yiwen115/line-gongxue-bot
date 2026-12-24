@@ -5465,5 +5465,40 @@ def handle(text, group=False, sender=None, mentioned=False):
             st['project_state'].pop('_exporting', None)
     return _dx_handle_v12(text, group, sender, mentioned)
 
+# ===== 統整分段/進度時間/閒聊殘留修正 =====
+def _dx2_fix_summary(t):
+    sec={'決策':[],'待確認':[],'下一步':[]}; cur='決策'
+    for raw in str(t or '').splitlines():
+        line=raw.strip(); bare=line.lstrip('-・ ').strip()
+        if not bare: continue
+        hit=None
+        for name in sec:
+            if bare==name or bare.startswith(name+'：') or bare.startswith(name+':'):
+                hit=name; bare=bare[len(name):].lstrip('：: ').strip(); break
+        if hit: cur=hit
+        if not bare: continue
+        target=cur
+        if cur=='決策' and any(w in bare for w in ('是否','還沒決定','待確認','要不要')): target='待確認'
+        if bare not in sec[target] and len(sec[target])<3: sec[target].append(bare)
+    if not sec['決策']: sec['決策']=['先依目前討論往下']
+    if not sec['待確認']: sec['待確認']=['目前沒有']
+    if not sec['下一步']: sec['下一步']=['確認下一步']
+    return '\n'.join(name+'：\n'+'\n'.join('- '+x for x in sec[name]) for name in ('決策','待確認','下一步'))
+_dx2_prev_handle=handle
+def handle(text, group=False, sender=None, mentioned=False):
+    res=_dx2_prev_handle(text, group, sender, mentioned)
+    if not res: return res
+    is_tuple=isinstance(res, tuple); out=res[0] if is_tuple else res; btns=res[1] if is_tuple and len(res)>1 else []
+    if not isinstance(out, str): return res
+    clean=_sm_clean_text(text)
+    if clean in ('討論統整','統整一下','統整'): out=_dx2_fix_summary(out)
+    if clean=='任務進度' and '現在有多少時間' not in out: out=out.rstrip()+'\n現在有多少時間/精力？回 1=5分鐘，2=15分鐘，3=先休息'
+    try:
+        st=_sm_ensure(CURRENT.get('key'))
+        if st.get('mode')=='casual' and clean not in ('閒聊版','討論模式','AI問答','安靜模式') and any(w in out for w in ('待確認','重點整理','已確認','下一步陪跑','Nzz','@組員','一、問題')):
+            out='聽起來真的累，先休息一下也可以，我陪你聊聊就好。' if any(w in clean for w in ('累','想睡','休息')) else '我在，繼續說就好。'
+            btns=[]
+    except Exception: pass
+    return (out, btns) if is_tuple else out
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
