@@ -5175,5 +5175,131 @@ def handle(text, group=False, sender=None, mentioned=False):
         return (txt, keep_buttons)
     return txt
 
+# ===== 2026-12-24 ADHD友善 =====
+HELP = HELP.rstrip() + '\n要選時回數字就好，不用打完整指令。'
+
+def _dx_progress(st, sender):
+    proj = st['project_state']
+    items = _dx_outline_items(st)
+    progress = [str(x) for x in (proj.get('progress') or []) if str(x).strip()]
+    done = progress[-1] if progress else '已開始討論'
+    if proj.get('pending_outline') and not proj.get('outline_confirmed'):
+        doing, nxt = '目錄待確認', '回 1 確認目錄，2 修改目錄'
+    elif proj.get('pending_assignment'):
+        doing, nxt = '分工待確認', '回 1 確認分工，2 修改分工'
+    elif items:
+        doing, nxt = items[0], '先做5分鐘：打開資料，寫下第一句就好'
+    else:
+        doing, nxt = '還沒排任務', '先打「討論統整」，我幫你收成3點'
+    return '完成：%s\n進行中：%s\n下一步：%s\n現在有多少時間/精力？回 1=5分鐘，2=15分鐘，3=先休息' % (done, doing, nxt)
+
+_dx_prev_ai_adhd = ai
+def ai(prompt):
+    p = str(prompt or '') + '\nADHD友善：重點放第一句，一次只給一個下一步，不要一次丟整套規格。長內容拆短段與列點。需要選擇時用1、2、3讓使用者回數字。任務拆成5到15分鐘可開始的小步驟。思緒傾倒先接住再整理，不責備離題。進度只說完成/進行中/下一步，不標落後或懶。提醒用共同目標與具體需求，不羞辱不催逼。'
+    return _dx_prev_ai_adhd(p)
+
+_dx_handle_v8 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    proj = st['project_state']
+    clean = _sm_clean_text(text)
+    mode = st.get('mode') or 'discussion'
+    # 數字選擇：待確認目錄/分工時回1或2
+    if clean in ('1', '2') and st.get('reply_policy') != 'quiet':
+        if proj.get('pending_outline') and not proj.get('outline_confirmed'):
+            return _dx_handle_v8('確認目錄' if clean == '1' else '修改目錄', group, sender, mentioned)
+        if proj.get('pending_assignment'):
+            return _dx_handle_v8('確認分工' if clean == '1' else '修改分工', group, sender, mentioned)
+    # 思緒傾倒：先接住，再整理成最多3點與一個下一步
+    if st.get('reply_policy') != 'quiet' and any(w in clean for w in ('思緒傾倒', '腦袋很亂', '腦子很亂', '想法很多', '整理思緒')) and (mode == 'rigorous' or mentioned or not group):
+        body = _sm_re.sub(r'^.*?(思緒傾倒|整理思緒)\s*[:：]?\s*', '', clean)
+        parts = [x.strip() for x in _sm_re.split(r'[，。；;、\n]+', body) if len(x.strip()) >= 2][:3]
+        lines = ['先接住，不用一次想完。']
+        if parts:
+            lines += ['- ' + x[:60] for x in parts]
+        lines.append('下一步：先選一件5分鐘能開始的就好。回 1=我幫你選，2=先放著，3=繼續倒')
+        return '\n'.join(lines)
+    res = _dx_handle_v8(text, group, sender, mentioned)
+    if not res:
+        return res
+    buttons = []
+    txt = res
+    if isinstance(res, tuple):
+        txt, buttons = res[0], list(res[1] or [])
+    if not isinstance(txt, str):
+        return res
+    # 不羞辱、不標落後
+    for w in ('落後', '太懶', '很懶', '拖延', '不認真'):
+        txt = txt.replace(w, '還在進行中')
+    # 一次只給一個下一步
+    lines, seen_next = [], False
+    for line in txt.splitlines():
+        if '下一步' in line:
+            if seen_next:
+                continue
+            seen_next = True
+        lines.append(line)
+    txt = '\n'.join(lines).strip()
+    # 目錄/分工待確認給數字選擇
+    if '目錄（待確認）' in txt and '回 1' not in txt:
+        txt += '\n回 1 確認，2 修改'
+    elif '分工（待確認）' in txt and '回 1' not in txt:
+        txt += '\n回 1 確認，2 修改'
+    if buttons:
+        return (txt, buttons)
+    return txt
+
+# ===== 2026-12-24 討論短答，AI問答詳細 =====
+HELP = HELP.replace('討論模式：平常安靜記錄，@我直接問。', '討論模式：平常安靜記錄，@我短答，一次一步。')
+HELP = HELP.replace('AI問答：不用@，直接問；想內容直接問，查規則數據會附來源。說「採用這個」才放進討論。', 'AI問答：不用@，可以詳細給架構、建議與來源。說「採用這個」才放進討論。')
+
+_dx_prev_cap = _dx_cap
+def _dx_cap(t, max_lines, max_chars):
+    try:
+        mode = _sm_ensure(CURRENT.get('key')).get('mode')
+    except Exception:
+        mode = None
+    if mode == 'rigorous' and max_lines >= 8:
+        return _dx_prev_cap(t, 18, 1800)
+    if mode == 'discussion' and max_lines >= 8:
+        return _dx_prev_cap(t, 6, 520)
+    return _dx_prev_cap(t, max_lines, max_chars)
+
+_dx_prev_ai_mode_len = ai
+def ai(prompt):
+    p = str(prompt or '')
+    try:
+        mode = _sm_ensure(CURRENT.get('key')).get('mode')
+    except Exception:
+        mode = None
+    if mode == 'discussion':
+        p += '\n討論模式短答：重點第一句，最多5句或6行，只給一個下一步，不長篇。'
+    elif mode == 'rigorous':
+        p += '\nAI問答可以詳細：重點第一句，段落短，完整列點，事實附來源。'
+    return _dx_prev_ai_mode_len(p)
+
+_dx_handle_v9 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    mode = st.get('mode') or 'discussion'
+    cat, kind, arg = _sm_classify(clean, st)
+    res = _dx_handle_v9(text, group, sender, mentioned)
+    if not res:
+        return res
+    buttons = []
+    txt = res
+    if isinstance(res, tuple):
+        txt, buttons = res[0], list(res[1] or [])
+    if not isinstance(txt, str):
+        return res
+    if mode == 'discussion' and cat not in ('core', 'explicit', 'switch') and (mentioned or not group):
+        txt = _dx_cap(txt, 6, 520)
+        if '下一步' not in txt:
+            txt += '\n下一步：需要完整版就打「AI問答」。'
+    if buttons:
+        return (txt, buttons)
+    return txt
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
