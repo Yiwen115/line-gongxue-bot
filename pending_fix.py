@@ -373,3 +373,358 @@ def install(app, G):
             return orig(text, group=group, sender=sender, mentioned=mentioned)
         G['handle'] = handle
     app.before_request(wrap3)
+# v2 marker
+import random as _random
+_V2_OUTLINE_B=[('確認目錄','確認目錄'),('修改目錄','修改目錄')]
+_V2_ASSIGN_B=[('確認分工','確認分工'),('修改分工','修改分工')]
+_V2_DONE_B=[('任務進度','任務進度'),('修改分工','修改分工')]
+_V2_METHOD_B=[('按照目錄分','按照目錄分'),('自動抽籤','分工抽籤'),('依討論內容分','依討論分工'),('自己指定','自己指定分工')]
+_V2_LOTTERY_B=[('確認分工','確認分工'),('重新抽籤','分工抽籤'),('修改分工','修改分工')]
+_V2_SPLIT_B=[('兩人平分','分帳平分'),('不用分，我自己出','分帳不用分'),('指定分攤','分帳指定')]
+_V2_EXPENSE_B=[('查看結算','結算'),('再記一筆','記帳')]
+_V2_DECISION={'確認目錄','修改目錄','確認分工','修改分工','按照目錄分','自動抽籤','依討論內容分','自己指定','重新抽籤','兩人平分','不用分，我自己出','指定分攤','繼續目前分工','重新分工','重新開始討論','確定重新開始','取消'}
+def _v2_flex(text,buttons):
+ btns=[{'type':'button','style':'primary' if i==0 else 'secondary','action':{'type':'message','label':str(l)[:20],'text':str(t)[:300]}} for i,(l,t) in enumerate(buttons or []) if l and t]
+ if not btns: raise ValueError('no buttons')
+ alt=(str(text or '請點選項').strip().splitlines() or ['請點選項'])[0][:400]
+ return {'type':'flex','altText':alt,'contents':{'type':'bubble','body':{'type':'box','layout':'vertical','contents':[{'type':'text','text':'點下方按鈕就好','weight':'bold','wrap':True}]},'footer':{'type':'box','layout':'vertical','spacing':'sm','contents':btns}}}
+def _v2_install(app,G):
+ def clean(t):
+  f=G.get('_sm_clean_text')
+  try: return f(t or '') if f else (t or '').strip()
+  except Exception: return (t or '').strip()
+ def ctx(key): return G['_sm_ensure'](key)
+ def save(st):
+  try: G['_sm_save_state'](st)
+  except Exception: pass
+ def strip_bad(text,sender=''):
+  out=[];seen=set()
+  for ln in str(text or '').splitlines():
+   s=ln.strip()
+   if re.search(r'回\s*[12１２]|請回\s*[12]',s): continue
+   if '確認後我再拆任務' in s and ('已確認' in str(text) or '分工完成' in str(text)): continue
+   s=s.replace('@使用者',('@'+sender) if sender else '你')
+   if '午餐120' in s or '午餐 120' in s: s='記帳範例：記帳 海報影印 300 我先付'
+   if s and s in seen: continue
+   seen.add(s);out.append(s)
+  return '\n'.join(out).strip()
+ def parse_items(raw):
+  items=[]
+  for ln in str(raw or '').splitlines():
+   s=ln.strip().lstrip('-•* ')
+   m=re.match(r'@?([^：:\s]{1,30})\s*[:：]\s*(.+)$',s) or re.match(r'@?([^\s]{1,30})\s*負責\s*(.+)$',s)
+   if m and m.group(1) not in ('智慧分工','分工','待確認分工','已確認分工','抽籤結果','目錄','主題'): items.append((m.group(1).strip(),m.group(2).strip()))
+  return items
+ def names(proj,sender=''):
+  res=[];seen=set()
+  def add(n):
+   n=str(n or '').strip().lstrip('@')
+   if n and n.lower() not in seen and n not in BOT_NAMES and n not in ('待確認','使用者','我','你') and len(n)<=30: seen.add(n.lower());res.append(n)
+  for m in proj.get('members') or []: add(m.get('name') if isinstance(m,dict) else m)
+  dx=proj.get('dx2') or {}
+  for it in dx.get('items') or []:
+   if isinstance(it,(list,tuple)) and it: add(it[0])
+   elif isinstance(it,dict): add(it.get('name') or it.get('owner'))
+  for n,_t in parse_items(proj.get('assignments')): add(n)
+  blob=str(proj.get('assignments') or '')+'\n'+str(proj.get('outline') or '')+'\n'+str(dx.get('outline') or '')
+  for a,b in re.findall(r'([A-Za-z][A-Za-z0-9_-]{0,20})\s*(?:與|和|、|/|,)\s*([A-Za-z][A-Za-z0-9_-]{0,20})',blob): add(a);add(b)
+  for n in re.findall(r'@([A-Za-z][A-Za-z0-9_-]{0,20})',blob): add(n)
+  add(sender);return res
+ def outline_items(proj):
+  dx=proj.get('dx2') or {};raw=str(proj.get('outline') or dx.get('outline') or '');items=[]
+  for ln in raw.splitlines():
+   s=re.sub(r'^[\s\-•*]*(?:\d+[.、)]\s*)?','',ln).strip();s=re.sub(r'^(目錄|大綱|主題)[:：]\s*','',s)
+   if s and s not in ('目錄','大綱') and '待確認' not in s: items.append(s)
+  if len(items)==1 and '、' in items[0] and '：' not in items[0]: items=[x.strip() for x in items[0].split('、') if x.strip()]
+  return items
+ def valid_items(proj): return [(n,t) for n,t in parse_items(proj.get('assignments')) if n!='待確認' and not t.startswith('待確認')]
+ def fmt(items): return '\n'.join('%s：%s'%(n,t) for n,t in items)
+ def set_pending(proj,items):
+  proj['assignments']=fmt(items);proj['pending_assignment']=True;proj['confirmed']=False;proj['pending_action']=''
+  dx=proj.get('dx2') if isinstance(proj.get('dx2'),dict) else {};dx['items']=[[n,t] for n,t in items];proj['dx2']=dx
+ def ledger(proj):
+  v=proj.get('ledger')
+  if not isinstance(v,list): v=[];proj['ledger']=v
+  return v
+ def debts(proj):
+  rows=[]
+  for e in ledger(proj):
+   if isinstance(e,dict) and e.get('status') in ('split','custom') and not e.get('settled'):
+    for n,amt in (e.get('shares') or {}).items():
+     if n!=e.get('payer') and int(amt)>0: rows.append((e,n,int(amt)))
+  return rows
+ def equal_shares(total,people):
+  base=total//len(people);rem=total-base*len(people)
+  return {p:base+(1 if i<rem else 0) for i,p in enumerate(people)},base,rem
+ def expense_reply(e):
+  lines=['已記錄：%s %d 元，%s 先付'%(e['item'],e['amount'],e['payer'])]
+  if e.get('status')=='pending_split': lines.append('要怎麼分？點下方按鈕就好')
+  elif e.get('status')=='no_split': lines.append('不用分，%s 自己出，不產生欠款'%e['payer'])
+  else:
+   sh=e.get('shares') or {};vals=list(sh.values())
+   if vals and max(vals)-min(vals)<=1: lines.append('每人應付 %d 元%s'%(vals[0],'（奇數差額 1 元由前 %d 人多付 1 元）'%sum(1 for v in vals if v==max(vals)) if max(vals)!=min(vals) else ''))
+   else: lines.append('分攤：'+'、'.join('%s %d 元'%(k,v) for k,v in sh.items()))
+   for n,amt in sh.items():
+    if n!=e['payer'] and amt: lines.append('%s 給 %s %d 元'%(n,e['payer'],amt))
+  return '\n'.join(lines)
+ def apply_split(proj,st,e,mode,people=None,shares=None):
+  if mode=='no': e['status']='no_split';e['shares']={e['payer']:e['amount']}
+  elif mode=='custom': e['status']='custom';e['shares']=shares
+  else: e['status']='split';e['shares'],_b,_r=equal_shares(e['amount'],people)
+  proj['pending_action']='';save(st)
+  return expense_reply(e),(_V2_EXPENSE_B if mode!='no' else [('查看結算','結算'),('再記一筆','記帳')])
+ def parse_shares(text,sender,known):
+  shares={}
+  for name,amt in re.findall(r'(@?[A-Za-z][A-Za-z0-9_-]{0,20}|我)\s*(\d+)\s*元?',text):
+   n=sender if name=='我' else name.lstrip('@')
+   canon=next((k for k in known if k.lower()==n.lower()),n);shares[canon]=int(amt)
+  return shares
+ def handle4(orig,text,group=False,sender=None,mentioned=None,*a,**kw):
+  cur=G.get('CURRENT') or {};key=cur.get('key') or 'default';sender=str(sender or cur.get('name') or '').strip()
+  if sender in ('使用者',''): sender=cur.get('name') or sender
+  st,proj=ctx(key);t=clean(text);core=re.sub(r'^@?(共學小幫手|小幫手)\s*','',t).strip()
+  if proj.get('quiet') or proj.get('quiet_mode') or proj.get('silent'):
+   return orig(text,group,sender,mentioned,*a,**kw)
+  known=names(proj,sender)
+  def ask_method(prefix=''):
+   proj['pending_action']='choose_assign_method';save(st)
+   return ((prefix+'\n') if prefix else '')+'想怎麼分工？點下方按鈕就好',_V2_METHOD_B
+  # rescue / restart
+  if core in ('卡住了','重置','重新開始','卡住'):
+   items=valid_items(proj);status='目前已確認分工：\n'+fmt(items) if proj.get('confirmed') and items else ('目前待確認分工：\n'+fmt(items) if proj.get('pending_assignment') and items else '目前還沒有確認好的分工')
+   return status+'\n想怎麼繼續？點下方按鈕就好',[('繼續目前分工','分工'),('重新分工','重新分工'),('重新開始討論','重新開始討論')]
+  if core=='重新開始討論':
+   proj['pending_action']='confirm_restart';save(st)
+   return '確定要重新開始討論嗎？目前目錄與分工會清掉，成員和記帳保留。點下方按鈕就好',[('確定重新開始','確定重新開始討論'),('取消','分工')]
+  if core=='確定重新開始討論':
+   for k in ('outline','assignments','topic'): proj[k]=''
+   for k in ('pending_outline','outline_confirmed','pending_assignment','confirmed'): proj[k]=False
+   proj['tasks']=[];proj['dx2']={};proj['pending_action']='';save(st)
+   return '好，重新開始。先講這次要做的主題，或點下方按鈕就好',[('智慧分工','分工'),('討論統整','討論統整'),('使用說明','使用說明')]
+  if core in ('使用說明','說明','功能','幫助','help','Help'):
+   return '我可以幫忙：分工（可按照目錄分或自動抽籤）、共同支出記帳分帳、潤詞、AI問答、討論統整。\n範例：記帳 海報影印 300 我先付\n點下方按鈕就好',[('智慧分工','分工'),('記帳','記帳'),('討論統整','討論統整'),('AI問答','AI問答')]
+  # expense split choices / custom
+  pend=next((e for e in reversed(ledger(proj)) if isinstance(e,dict) and e.get('status')=='pending_split'),None)
+  if core in ('分帳平分','兩人平分') and pend:
+   people=known[:]
+   if pend['payer'] not in people: people=[pend['payer']]+people
+   if len(people)<2: return '還不知道要跟誰平分，請打名字，例如：我和MILLI平分',_V2_SPLIT_B
+   return apply_split(proj,st,pend,'equal',people=people)
+  if core in ('分帳不用分','不用分，我自己出') and pend: return apply_split(proj,st,pend,'no')
+  if core in ('分帳指定','指定分攤') and pend:
+   proj['pending_action']='expense_custom';save(st)
+   return '請打誰分多少，例如：我200、MILLI100（總額 %d 元）'%pend['amount'],[('兩人平分','分帳平分'),('不用分，我自己出','分帳不用分')]
+  if proj.get('pending_action')=='expense_custom' and pend and re.search(r'\d',core):
+   shares=parse_shares(core,sender,known);tot=sum(shares.values())
+   if not shares or tot!=pend['amount']:
+    return '分攤加總 %d 元，跟總額 %d 元差 %d 元，我先不硬算。請再打一次誰分多少。'%(tot,pend['amount'],pend['amount']-tot),_V2_SPLIT_B
+   return apply_split(proj,st,pend,'custom',shares=shares)
+  if core in ('結算','查帳','查看結算'):
+   rows=debts(proj);lines=[]
+   if rows:
+    lines.append('未結清：')
+    for e,n,amt in rows: lines.append('%s（%d 元，%s 先付）：%s 給 %s %d 元'%(e['item'],e['amount'],e['payer'],n,e['payer'],amt))
+   else: lines.append('目前沒有未結清欠款')
+   if core=='查帳':
+    others=[e for e in ledger(proj) if isinstance(e,dict) and e.get('status') in ('no_split','pending_split')]
+    if others: lines.append('已記錄（不用分／待確認分攤）：'+'、'.join('%s %d 元'%(e['item'],e['amount']) for e in others))
+   return '\n'.join(lines),[('已結清','已結清'),('再記一筆','記帳')] if rows else _V2_EXPENSE_B
+  if core in ('已結清','已還','結清'):
+   rows=debts(proj)
+   for e,_n,_amt in rows: e['settled']=True;e['status']='settled'
+   save(st)
+   return ('已標記結清，目前已無未結清欠款' if rows else '目前已無未結清欠款'),_V2_EXPENSE_B
+  if core=='記帳':
+   return '記共同支出這樣打：記帳 海報影印 300 我先付\n也可以：記帳 影印費 180 @MILLI 先付',_V2_EXPENSE_B
+  is_exp=core.startswith('記帳') or (mentioned and '先付' in core and re.search(r'\d',core)) or bool(re.match(r'^.+?(費|影印|海報)\s*\d+\s*(我|@?\S+)?先付',core))
+  if is_exp and re.search(r'\d',core):
+   body=re.sub(r'^記帳\s*','',core)
+   payer=sender;payer_note='（先付者預設為你）'
+   m=re.search(r'@([A-Za-z][A-Za-z0-9_-]*)\s*先付',body) or re.search(r'([A-Za-z][A-Za-z0-9_-]*)\s*先付',body)
+   if '我先付' in body: payer=sender;payer_note=''
+   elif m: payer=next((k for k in known if k.lower()==m.group(1).lower()),m.group(1));payer_note=''
+   nums=[int(x) for x in re.findall(r'(\d+)\s*元?',body)]
+   total=nums[0] if nums else 0
+   item=re.split(r'\d',body)[0].strip(' ，,、:：') or '共同支出'
+   item=re.sub(r'(@?\S+)?先付.*$','',item).strip() or '共同支出'
+   e={'item':item,'amount':total,'payer':payer,'shares':{},'status':'pending_split','settled':False}
+   if re.search(r'不用分|我自己出|只算我的|自己出',body):
+    ledger(proj).append(e);r=apply_split(proj,st,e,'no');return r[0]+payer_note,r[1]
+   shares=parse_shares(re.sub(r'^.*?先付','',body),sender,known)
+   shares={k:v for k,v in shares.items() if not (k==payer and v==total and len(shares)==1)}
+   if len(shares)>=2:
+    if sum(shares.values())!=total: return '分攤加總 %d 元，跟總額 %d 元差 %d 元，我先不硬算，也還沒記錄。請確認誰分多少。'%(sum(shares.values()),total,total-sum(shares.values())),_V2_SPLIT_B
+    ledger(proj).append(e);return apply_split(proj,st,e,'custom',shares=shares)
+   if '平分' in body or re.search(r'(只分|分給|和.+分)',body):
+    people=[]
+    if re.search(r'我\s*和|和我',body) or '我和' in body: people.append(sender)
+    for k in known:
+     if k.lower() in body.lower() and k not in people: people.append(k)
+    if payer not in people and not people: people=known[:]
+    if len(people)>=2:
+     ledger(proj).append(e);r=apply_split(proj,st,e,'equal',people=people);return r[0]+payer_note,r[1]
+   ledger(proj).append(e);save(st)
+   return expense_reply(e)+payer_note,_V2_SPLIT_B
+# assign
+  items_now=valid_items(proj)
+  if any(k in core for k in ('我的工作','我負責什麼','我的任務','我做什麼')) and items_now:
+   mine=[t for n,t in items_now if n.lower()==sender.lower()]
+   btn=_V2_ASSIGN_B if proj.get('pending_assignment') else [('修改分工','修改分工')]
+   if mine: return '%s，你負責：%s'%(sender,'、'.join(mine)),btn
+   return '目前還沒排到你（%s）。目前分工：\n%s\n點下方按鈕就好'%(sender,fmt(items_now)),[('修改分工','修改分工')]
+  if core in ('重新分工','重分','重新抽籤分工'):
+   proj['confirmed']=False;proj['pending_assignment']=False;save(st);return ask_method('好，重新分工。')
+  def do_assign(mode):
+   ol=outline_items(proj)
+   if not ol: return '還沒有目錄項目，先討論出目錄，我再幫忙分工。',[('討論統整','討論統整'),('使用說明','使用說明')]
+   if len(known)<2: return '目前只知道 %s 一個人，還有誰一起分？請對方在群組講一句話，或直接打名字。'%(known[0] if known else sender),[('自己指定','自己指定分工')]
+   seq=ol[:]
+   if mode=='lottery': _random.shuffle(seq)
+   if mode=='discussion':
+    hist=str(proj.get('history') or proj.get('log') or proj.get('discussion') or proj.get('messages') or '')
+    counts={k:0 for k in known};assigned=[]
+    for it in seq:
+     score={k:sum(1 for ln in hist.splitlines() if k.lower() in ln.lower() and any(w in ln for w in [it[i:i+2] for i in range(max(0,len(it)-1))])) for k in known}
+     pick=max(known,key=lambda k:(score[k],-counts[k]));counts[pick]+=1;assigned.append((pick,it))
+    set_pending(proj,assigned);save(st)
+    return '依討論內容分的分工（待確認）：\n'+fmt(assigned)+'\n點下方按鈕就好',_V2_ASSIGN_B
+   assigned=[(known[i%len(known)],it) for i,it in enumerate(seq)];set_pending(proj,assigned);save(st)
+   if mode=='lottery': return '抽籤結果（待確認）：\n'+fmt(assigned)+'\n點下方按鈕就好',_V2_LOTTERY_B
+   return '按照目錄分的分工（待確認）：\n'+fmt(assigned)+'\n點下方按鈕就好',_V2_ASSIGN_B
+  if core in ('按照目錄分',): return do_assign('outline')
+  if core in ('分工抽籤','抽籤分工','自動抽籤','重新抽籤'): return do_assign('lottery')
+  if core in ('依討論分工','依討論內容分'): return do_assign('discussion')
+  if core in ('自己指定分工','自己指定'):
+   proj['pending_action']='modify';save(st)
+   return '直接打誰負責什麼就好，例如：@MILLI 負責海報 影片。我會合併，保留其他人的工作。',[('修改分工','修改分工')]
+  if core in ('確認目錄',) or (core=='1' and proj.get('pending_outline')):
+   proj['pending_outline']=False;proj['outline_confirmed']=True;save(st);return ask_method('目錄確認好了。')
+  if core in ('分工','智慧分工','誰做什麼','查看分工'):
+   if proj.get('confirmed') and items_now: return '目前已確認分工：\n'+fmt(items_now),_V2_DONE_B
+   if proj.get('pending_assignment') and items_now: return '目前待確認分工：\n'+fmt(items_now)+'\n點下方按鈕就好',_V2_ASSIGN_B
+   if outline_items(proj): return ask_method()
+  if core in ('確認分工','確認') or (core=='1' and proj.get('pending_assignment')):
+   if proj.get('pending_assignment') or items_now:
+    if not items_now: return ask_method('這份分工還沒排到人，不能直接確認。')
+    proj['confirmed']=True;proj['pending_assignment']=False;proj['pending_action']=''
+    proj['tasks']=[{'owner':n,'name':n,'task':t,'title':t,'done':False,'status':'todo'} for n,t in items_now];save(st)
+    nxt='\n'.join('%s 下一步：先開始「%s」的第一小步'%(n,t.split('、')[0]) for n,t in items_now)
+    return '分工確認好了：\n'+fmt(items_now)+'\n'+nxt,_V2_DONE_B
+  if core in ('修改分工',) or (core=='2' and proj.get('pending_assignment')):
+   proj['pending_action']='modify';save(st)
+   return '直接打要改的就好，例如：@MILLI 負責海報 影片。我會保留其他人的工作。',_V2_ASSIGN_B if items_now else _V2_METHOD_B
+  if core=='修改目錄' or (core=='2' and proj.get('pending_outline')):
+   proj['pending_action']='modify_outline';save(st)
+   return '直接打修改後的目錄就好。',_V2_OUTLINE_B
+# merge+delegate
+  mod=re.findall(r'@([^\s@：:，,、]+)\s*負責\s*([^\n，,；;]+)',core)
+  if not mod and proj.get('pending_action')=='modify':
+   mod=re.findall(r'(?:^|[\n，,；;])\s*@?([^\s@：:，,、]{1,30})\s*(?:負責|[:：])\s*([^\n，,；;]+)',core)
+  if mod and (proj.get('pending_action')=='modify' or '@' in core):
+   new=[]
+   for n,t in mod:
+    n=sender if n=='我' else next((k for k in known if k.lower()==n.lower()),n);t=t.strip()
+    ex=next((x for x in new if x[0].lower()==n.lower()),None)
+    if ex: new[new.index(ex)]=(ex[0],ex[1]+'、'+t)
+    else: new.append((n,t))
+   if re.search(r'只剩|其他取消|全部改成',core): merged=new
+   else:
+    merged=list(items_now)
+    for n,t in new:
+     idx=next((i for i,x in enumerate(merged) if x[0].lower()==n.lower()),None)
+     if idx is None: merged.append((n,t))
+     else: merged[idx]=(merged[idx][0],t)
+   set_pending(proj,merged);save(st)
+   return '已更新分工（待確認）：\n'+fmt(merged)+'\n點下方按鈕就好',_V2_ASSIGN_B
+  res=orig(text,group,sender,mentioned,*a,**kw)
+  if res is None: return None
+  if isinstance(res,(list,tuple)) and len(res)==2 and isinstance(res[1],(list,tuple)): txt,btns=res[0],list(res[1])
+  else: txt,btns=res,[]
+  txt=strip_bad(txt,sender)
+  st2,proj2=ctx(key)
+  if not btns:
+   if proj2.get('pending_outline'): btns=_V2_OUTLINE_B
+   elif proj2.get('pending_assignment') and valid_items(proj2): btns=_V2_ASSIGN_B
+   elif proj2.get('confirmed') and any(k in txt for k in ('分工','進度','狀態')): btns=_V2_DONE_B
+   elif '潤詞' in txt and ('版' in txt): btns=[('用第一版','用第一版'),('用第二版','用第二版'),('用第三版','用第三版')]
+   elif '模式' in txt and '討論模式' in txt: btns=[('討論模式','討論模式'),('安靜模式','安靜模式')]
+   elif '記帳' in txt and ('海報' in txt or '影印' in txt): btns=_V2_EXPENSE_B
+  btns=[b for b in btns if not re.search(r'回\s*[12]',str(b[0]))]
+  return (txt,btns) if btns else txt
+# selftest+register
+ old_self=app.view_functions.get('selftest_pending')
+ def selftest_v2():
+  from flask import jsonify
+  checks={};details={}
+  try:
+   old=old_self();data=old.get_json() if hasattr(old,'get_json') else {}
+   if isinstance(data,dict):
+    for k,v in (data.get('checks') or {}).items(): checks['old_'+k]=bool(v)
+    details['old']=data
+  except Exception as e: checks['old_selftest']=False;details['old_error']=str(e)
+  key='__selftest_v2__';prev=G.get('CURRENT')
+  try:
+   st,proj=ctx(key);proj.clear();proj.update({'topic':'海報與影片','members':['Nzz','MILLI'],'outline':'1. 海報\n2. 影片\n3. 報告','pending_outline':True,'outline_confirmed':False,'assignments':'Nzz 與 MILLI','pending_assignment':False,'confirmed':False,'pending_action':'','ledger':[],'tasks':[],'dx2':{'items':[['Nzz','海報'],['MILLI','影片']]}});save(st)
+   replies=[]
+   def run(text,mentioned=True):
+    G['CURRENT']={'key':key,'name':'Nzz'}
+    r=G['handle'](text,True,'Nzz',mentioned);replies.append(r);return r
+   def txt(r): return r[0] if isinstance(r,(list,tuple)) else str(r or '')
+   def btn(r): return [b[0] for b in r[1]] if isinstance(r,(list,tuple)) and len(r)>1 else []
+   r=run('確認目錄');checks['method_buttons']=all(x in btn(r) for x in ('按照目錄分','自動抽籤'))
+   r=run('按照目錄分');checks['outline_assign_buttons']=all(x in btn(r) for x in ('確認分工','修改分工'));checks['no_pending_name_line']='待確認：' not in txt(r)
+   r=run('修改分工');checks['modify_buttons']=bool(btn(r))
+   r=run('@MILLI 負責海報 影片');checks['merge_keeps_nzz']='Nzz' in txt(r) and 'MILLI' in txt(r);checks['updated_assign_buttons']=all(x in btn(r) for x in ('確認分工','修改分工'))
+   r=run('確認分工');checks['confirmed_buttons']=all(x in btn(r) for x in ('任務進度','修改分工'));checks['no_preconfirm_sentence']='確認後我再拆任務' not in txt(r)
+   r=run('我的工作呢？',False);checks['my_work']='Nzz' in txt(r) and '負責' in txt(r)
+   r=run('@共學小幫手 分工');checks['no_loop_confirmed']='已確認' in txt(r) and '待確認' not in txt(r)
+   r=run('重新分工');checks['redo_asks_method']='自動抽籤' in btn(r)
+   r=run('分工抽籤');checks['lottery_buttons']=all(x in btn(r) for x in ('確認分工','重新抽籤'))
+   lines=[ln for ln in txt(r).splitlines() if '：' in ln];checks['lottery_each_once']=all(txt(r).count(x)==1 for x in ('海報','影片','報告'))
+   from collections import Counter;cnt=Counter(ln.split('：')[0] for ln in lines);checks['lottery_balanced']=len(cnt)==2 and max(cnt.values())-min(cnt.values())<=1
+   r=run('記帳 海報影印 300 我先付');checks['expense_ask_split']=all(x in btn(r) for x in ('兩人平分','不用分，我自己出'));checks['expense_no_debt_yet']='MILLI 給 Nzz' not in txt(r)
+   r=run('分帳平分');checks['expense_split_150']='150' in txt(r) and 'MILLI 給 Nzz 150' in txt(r) and bool(btn(r))
+   r=run('記帳 影印費 80 我先付 不用分');checks['expense_no_split']='不產生欠款' in txt(r)
+   r=run('結算');checks['settle_lists_debt']='海報影印' in txt(r) and 'MILLI 給 Nzz 150' in txt(r);checks['settle_excludes_no_split']='影印費' not in txt(r)
+   r=run('已結清');checks['settled_clears']='無未結清' in txt(r)
+   r=run('結算');checks['settle_empty']='沒有未結清' in txt(r)
+   r=run('卡住了');checks['rescue_buttons']=all(x in btn(r) for x in ('繼續目前分工','重新分工','重新開始討論'))
+   r=run('使用說明');checks['help_no_lunch']='午餐' not in txt(r) and '海報影印' in txt(r) and bool(btn(r))
+   checks['no_reply_number_text']=all(not re.search(r'回\s*[12]',txt(x)) for x in replies)
+   fx=_v2_flex('測試',_V2_ASSIGN_B);checks['flex_structure']=fx['type']=='flex' and bool(fx.get('altText')) and len(fx['contents']['footer']['contents'])==2 and all(len(b['action']['label'])<=20 for b in fx['contents']['footer']['contents'])
+   details['replies']=[txt(x) for x in replies]
+  except Exception as e:
+   import traceback;checks['v2_exception']=False;details['error']=traceback.format_exc()[-2000:]
+  finally:
+   try:
+    st,_p=ctx(key)
+    def purge(o):
+     if isinstance(o,dict):
+      o.pop(key,None)
+      for v in list(o.values()): purge(v)
+    purge(st);save(st)
+   except Exception: pass
+   G['CURRENT']=prev
+  return jsonify({'pass':all(checks.values()) and bool(checks),'checks':checks,'details':details})
+ if old_self: app.view_functions['selftest_pending']=selftest_v2
+ def wrap4():
+  if G.get('_v2_wrapped') or 'handle' not in G: return
+  orig=G['handle'];G['handle']=lambda *a,**kw: handle4(orig,*a,**kw);G['_v2_flex']=_v2_flex
+  if '_send_result' in G:
+   osend=G['_send_result']
+   def send4(*a,**kw):
+    out=a[-1] if a else kw.get('out')
+    try:
+     if isinstance(out,(list,tuple)) and len(out)==2 and out[1] and any(b[0] in _V2_DECISION for b in out[1]):
+      import requests as _rq
+      msgs=[{'type':'text','text':str(out[0])[:4900]},_v2_flex(out[0],out[1])]
+      resp=_rq.post('https://api.line.me/v2/bot/message/reply',headers={'Authorization':'Bearer '+str(G.get('TOKEN') or ''),'Content-Type':'application/json'},json={'replyToken':a[0],'messages':msgs},timeout=10)
+      if resp.status_code==200: return None
+    except Exception: pass
+    return osend(*a,**kw)
+   G['_send_result']=send4
+  G['_v2_wrapped']=True
+ app.before_request(wrap4)
+_orig_install_v1=install
+def install(app,G):
+ _orig_install_v1(app,G);_v2_install(app,G)
