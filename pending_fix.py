@@ -300,3 +300,24 @@ def install(app, G):
                 G['_save_state']()
             except Exception:
                 pass
+
+# _sm_ensure returns st only; proj lives in st['project_state'].
+_orig_install = install
+class _G(dict):
+    def __init__(s, real):
+        object.__setattr__(s, '_real', real)
+    def __getitem__(s, k):
+        if k == '_sm_ensure':
+            orig = s._real[k]
+            return lambda key: (lambda st: (st, st.setdefault('project_state', {})))(orig(key))
+        return s._real[k]
+    def __setitem__(s, k, v):
+        s._real[k] = v
+    def get(s, k, d=None):
+        return s[k] if k in s._real else d
+    def setdefault(s, k, d=None):
+        return s._real.setdefault(k, d)
+    def __contains__(s, k):
+        return k in s._real
+def install(app, G):
+    _orig_install(app, _G(G))
