@@ -5728,3 +5728,41 @@ def handle(text,group=False,sender=None,mentioned=False):
 §return result
 '''
 exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC4.splitlines()),globals())
+_PF_URL_OK={'https://dep.mohw.gov.tw/Domhaoh/fp-4911-76241-107.html':True,'https://www.nimh.nih.gov/sites/default/files/documents/health/publications/adhd-2024.pdf':True,'https://yiwen115.github.io/ai-study-team/':True}
+_pf_prev_handle5=handle
+_pf_prev_ai5=ai
+_PF_SRC5=r'''
+def _pf_url_ok(url):
+§if url in _PF_URL_OK: return _PF_URL_OK[url]
+§ok=False
+§try:
+§§r=requests.head(url,timeout=4,allow_redirects=True,headers={'User-Agent':'Mozilla/5.0'})
+§§if r.status_code in (405,501): r=requests.get(url,timeout=4,allow_redirects=True,stream=True,headers={'User-Agent':'Mozilla/5.0'})
+§§ok=200<=r.status_code<400
+§except Exception:
+§§ok=False
+§_PF_URL_OK[url]=ok; return ok
+def _pf_verify_urls(text):
+§if not text or 'http' not in str(text): return text
+§if '來源' not in str(text) and '參考' not in str(text): return text
+§removed=False
+§def _rep(m):
+§§nonlocal removed
+§§url=m.group(0).rstrip('，。；;、')
+§§if _pf_url_ok(url): return m.group(0)
+§§removed=True; return ''
+§out=re.sub(r'https?://[^\s）)】」>]+',_rep,str(text))
+§lines=[ln.rstrip() for ln in out.split('\n') if ln.strip() not in ('來源：','來源:','參考：','參考:','-','・')]
+§out='\n'.join(lines).strip()
+§if removed and 'http' not in out and '查不到可開啟來源' not in out: out=out+'\n查不到可開啟來源。'
+§return out
+def ai(prompt):
+§extra='\n附來源時只能附已驗證可開啟的具名來源連結，不得捏造或改寫URL，優先官方來源與搜尋結果原URL，保留完整網址不縮短；不確定可開啟就不要附連結，明說查不到可開啟來源。'
+§return _pf_verify_urls(_pf_prev_ai5(str(prompt)+extra))
+def handle(text,group=False,sender=None,mentioned=False):
+§result=_pf_prev_handle5(text,group,sender,mentioned)
+§if isinstance(result,tuple) and result: return (_pf_verify_urls(str(result[0])),)+tuple(result[1:])
+§if isinstance(result,str): return _pf_verify_urls(result)
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC5.splitlines()),globals())
