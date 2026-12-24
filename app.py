@@ -5676,3 +5676,40 @@ def handle(text,group=False,sender=None,mentioned=False):
 §return result
 '''
 exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC2.splitlines()),globals())
+# ADHD /理念 /選單指令 2026-12-24
+_PF_IDEA='創作理念：共學外接大腦以ADHD執行功能需求為設計核心，讓思緒先被接住、任務一次一步、提醒友善不羞辱；所有組員都能用，不需證明身分，一般學生討論太散、分工不清、任務難開始也能用。AI只整理與建議，分工與決定仍由組員共同確認，不診斷、不治療、不貼標籤，讓每位組員都能找到參與的位置。'
+_PF_SOURCES='來源：\n衛生福利部心理健康司ADHD衛教懶人包 https://dep.mohw.gov.tw/Domhaoh/fp-4911-76241-107.html\n美國國家心理衛生研究院NIMH ADHD說明 https://www.nimh.nih.gov/sites/default/files/documents/health/publications/adhd-2024.pdf\n共學網站 https://yiwen115.github.io/ai-study-team/'
+_PF_ADHD='🧠 認識ADHD\n\nADHD是注意力不足過動症，常見表現包括注意力不足、過動與衝動。偶爾分心不等於ADHD；診斷需專業評估，且症狀需持續、跨情境並影響功能。\n\n共學支持：一次一步、任務拆小、友善提醒。\n\n'+_PF_IDEA+'\n\n'+_PF_SOURCES
+try:
+    if _PF_IDEA not in WELCOME: WELCOME=WELCOME.rstrip()+'\n\n'+_PF_IDEA+'\n\n'+_PF_SOURCES
+except Exception: pass
+try:
+    HELP=HELP.replace('認識共學','認識ADHD')
+    if _PF_IDEA not in HELP: HELP=HELP.rstrip()+'\n\n'+_PF_IDEA
+except Exception: pass
+_pf_prev_handle3=handle
+_PF_SRC3=r'''
+def handle(text,group=False,sender=None,mentioned=False):
+§t=str(text or '').strip()
+§if t in ('認識ADHD','認識共學','認識'): return _PF_ADHD
+§if t=='友善潤詞': return '請貼上想潤詞的句子，例如：潤詞 你想怎樣'
+§if t=='AI問答': return _pf_prev_handle3('開AI問答',group,sender,mentioned)
+§result=_pf_prev_handle3(text,group,sender,mentioned)
+§if t.lower() in ('help','使用說明','說明','功能','選單') or '使用說明' in t:
+§§if isinstance(result,tuple) and result:
+§§§txt=str(result[0]).replace('認識共學','認識ADHD')
+§§§if _PF_IDEA not in txt: txt=txt.rstrip()+'\n\n'+_PF_IDEA
+§§§result=(txt,)+tuple(result[1:])
+§§elif isinstance(result,str):
+§§§result=result.replace('認識共學','認識ADHD')
+§§§if _PF_IDEA not in result: result=result.rstrip()+'\n\n'+_PF_IDEA
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC3.splitlines()),globals())
+_PF_OLD_IDEA=_PF_IDEA
+_PF_IDEA='♡ 我在 ♡\n討論太散、分工不清、任務難開始時，我陪你們把思緒整理成能開始的下一步。\n設計時特別考慮ADHD的執行功能需求，也適合所有組員一起用，不需證明身分。\nAI只整理與建議，決定仍由你們共同確認，不診斷、不治療、不貼標籤。'
+try: WELCOME=WELCOME.replace(_PF_OLD_IDEA,_PF_IDEA)
+except Exception: pass
+try: HELP=HELP.replace(_PF_OLD_IDEA,_PF_IDEA)
+except Exception: pass
+_PF_ADHD='🧠 認識ADHD\n\nADHD是注意力不足過動症，常見表現包括注意力不足、過動與衝動。偶爾分心不等於ADHD；診斷需專業評估，且症狀需持續、跨情境並影響功能。\n\n共學支持：一次一步、任務拆小、友善提醒。\n\n'+_PF_IDEA+'\n共學外接大腦讓思緒先被接住、提醒友善不羞辱，讓每位組員都能找到參與的位置。\n\n'+_PF_SOURCES
