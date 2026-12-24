@@ -4998,5 +4998,36 @@ def handle(text, group=False, sender=None, mentioned=False):
             res = res.rstrip() + '\n' + _DX_SOURCE_LINE
     return res
 
+# ===== 2026-12-24 來源規則修正：補來源攔截/短答補內容/清殘留 =====
+_dx_prev_strip_sources = _dx_strip_sources
+def _dx_strip_sources(out):
+    text = _dx_prev_strip_sources(out)
+    lines = [x for x in text.splitlines() if not _sm_re.match(r'^[-・•]?\s*.*(假來源|來源名稱)\s*$', x.strip())]
+    return '\n'.join(lines).strip()
+
+_dx_handle_v5 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    mode = st.get('mode') or 'discussion'
+    quiet = st.get('reply_policy') == 'quiet'
+    cat, kind, arg = _sm_classify(clean, st)
+    # 「給我來源」補查上一題，不走舊的無來源提示
+    if not quiet and _dx_asks_source(clean) and (len(clean) <= 12 or kind == 'sources'):
+        if mode == 'rigorous':
+            return _dx_fact_answer(st, clean, sender, 'rigorous')
+        if mode == 'discussion' and (mentioned or not group):
+            return _dx_fact_answer(st, clean, sender, 'formal')
+        if mode == 'casual':
+            return _dx_fact_answer(st, clean, sender, 'casual')
+    res = _dx_handle_v5(text, group, sender, mentioned)
+    # 想內容型回答太短時補完整內容（不附來源）
+    if res and not _dx_is_fact_question(clean) and any(w in clean for w in ('需要什麼內容', '需要有什麼內容', '架構', '建議')):
+        txt = res[0] if isinstance(res, tuple) else res
+        if isinstance(txt, str) and len(_dx_strip_sources(txt)) < 40:
+            full = _dx_fallback_answer(clean, _dx_ctx(st))
+            res = (full, res[1]) if isinstance(res, tuple) else full
+    return res
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
