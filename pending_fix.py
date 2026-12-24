@@ -763,3 +763,20 @@ def install(app,G):
     return r
    G['handle']=h5;G['_v2_wrapped5']=True
  app.before_request(_wrap5)
+
+_install_prev6=install
+def install(app,G):
+ _install_prev6(app,G)
+ def _wrap6():
+  if G.get('_v2_wrapped5') and not G.get('_v2_wrapped6') and 'handle' in G:
+   _h=G['handle']
+   def h6(text,*a,**kw):
+    t=str(text or '');sender=str(a[1] if len(a)>1 else kw.get('sender') or (G.get('CURRENT') or {}).get('name') or '')
+    if re.sub(r'^@?(共學小幫手|小幫手)\s*','',t).strip()=='': t='分工'
+    t=re.sub(r'\s+我負責\s*','\n@%s 負責'%sender,t) if sender else t
+    r=_h(t,*a,**kw)
+    if isinstance(r,(list,tuple)) and r and isinstance(r[0],str): return (r[0].replace('分工確認好了：','已確認分工：'),)+tuple(r[1:])
+    if isinstance(r,str): return r.replace('分工確認好了：','已確認分工：')
+    return r
+   G['handle']=h6;G['_v2_wrapped6']=True
+ app.before_request(_wrap6)
