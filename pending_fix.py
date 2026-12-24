@@ -335,3 +335,24 @@ class _G2(_G):
         return super().get(k, d)
 def install(app, G):
     _orig_install(app, _G2(G))
+
+
+# Bare question mark always gets current status; never crash to old layer.
+_prev_install = install
+def install(app, G):
+    _prev_install(app, G)
+    def wrap2():
+        if G.get('_dx3_wrapped') or not G.get('_dx2_wrapped'):
+            return
+        G['_dx3_wrapped'] = True
+        orig = G['handle']
+        def handle(text, group=False, sender=None, mentioned=None):
+            if (text or '').strip() in ('？', '?', '？？', '??'):
+                return orig('@共學小幫手', group=group, sender=sender, mentioned=True)
+            try:
+                return orig(text, group=group, sender=sender, mentioned=mentioned)
+            except Exception:
+                import traceback; traceback.print_exc()
+                return orig('@共學小幫手', group=group, sender=sender, mentioned=True)
+        G['handle'] = handle
+    app.before_request(wrap2)
