@@ -780,3 +780,18 @@ def install(app,G):
     return r
    G['handle']=h6;G['_v2_wrapped6']=True
  app.before_request(_wrap6)
+
+_install_prev7=install
+def install(app,G):
+ _install_prev7(app,G)
+ def _wrap7():
+  if G.get('_v2_wrapped6') and not G.get('_v2_wrapped7') and 'handle' in G:
+   _h=G['handle']
+   def h7(*a,**kw):
+    r=_h(*a,**kw)
+    def fix(s): return s.replace('直接打要改的就好','直接打修改內容就好').replace('下一步：','下一步任務：').replace('目前已確認分工：','目前狀態：分工已確認\n')
+    if isinstance(r,(list,tuple)) and r and isinstance(r[0],str): return (fix(r[0]),)+tuple(r[1:])
+    if isinstance(r,str): return fix(r)
+    return r
+   G['handle']=h7;G['_v2_wrapped7']=True
+ app.before_request(_wrap7)
