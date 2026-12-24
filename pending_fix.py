@@ -356,3 +356,20 @@ def install(app, G):
                 return orig('@共學小幫手', group=group, sender=sender, mentioned=True)
         G['handle'] = handle
     app.before_request(wrap2)
+
+
+# Bare 2 also enters edit mode even if stale pending was cleared.
+_prev_install2 = install
+def install(app, G):
+    _prev_install2(app, G)
+    def wrap3():
+        if G.get('_dx4_wrapped') or not G.get('_dx3_wrapped'):
+            return
+        G['_dx4_wrapped'] = True
+        orig = G['handle']
+        def handle(text, group=False, sender=None, mentioned=None):
+            if (text or '').strip() in ('2', '２', '修改', '修改分工', '2修改'):
+                return orig('@共學小幫手 ' + text.strip(), group=group, sender=sender, mentioned=True)
+            return orig(text, group=group, sender=sender, mentioned=mentioned)
+        G['handle'] = handle
+    app.before_request(wrap3)
