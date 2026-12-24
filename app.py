@@ -4810,5 +4810,193 @@ def _dx_make_assignment(st, sender=None):
     _sm_sync(st)
     return text
 
+# ===== 2026-12-24 AI問答來源規則 =====
+# 事實查證型附2-3個真實來源；想內容型不硬塞來源；來源不得捏造。
+_DX_SOURCE_LINE = 'AI問答：想內容直接問，查規則數據會附來源。'
+try:
+    if '查規則數據會附來源' not in HELP:
+        HELP = HELP.rstrip() + '\n' + _DX_SOURCE_LINE
+    if '查規則數據會附來源' not in WELCOME:
+        WELCOME = WELCOME.rstrip() + '\n' + _DX_SOURCE_LINE
+except Exception:
+    pass
+
+_DX_FACT_WORDS = ('截止', '期限', '評分', '獎金', '競賽規則', '比賽規則', '規則', '規定', '辦法', '資格', '報名', '繳交', '數據', '統計', '定義', '新聞', '產品規格', '規格', '價格', '多少錢', '學校規定', '校規', '幾月幾日', '截止日期', '評審', '獎項', '名額', '錄取', '學分', '修課規定')
+_DX_IDEA_WORDS = ('架構', '建議', '腦力激盪', '企劃方向', '方向', '潤詞', '幫我想', '幫我們想', '想內容', '需要什麼內容', '需要有什麼內容', '有什麼內容', '怎麼寫', '大綱', '點子', '想法')
+_DX_SOURCE_ASK = ('來源', '出處', '連結', '附來源', '給我來源', '資料來源', '參考資料', '證據')
+
+def _dx_asks_source(clean):
+    return any(w in str(clean or '') for w in _DX_SOURCE_ASK)
+
+def _dx_is_fact_question(clean):
+    s = str(clean or '')
+    if _dx_asks_source(s):
+        return True
+    strong = any(w in s for w in ('截止', '評分', '獎金', '規則', '規定', '辦法', '資格', '報名', '繳交', '新聞', '學校規定', '校規'))
+    if strong:
+        return True
+    if any(w in s for w in _DX_IDEA_WORDS):
+        return False
+    return any(w in s for w in _DX_FACT_WORDS)
+
+def _dx_source_name(url):
+    m = _sm_re.match(r'https?://([^/]+)', str(url or ''))
+    host = (m.group(1) if m else '').lower().replace('www.', '')
+    if 'coding101' in host:
+        return 'Coding101 官方網站'
+    if host.endswith('.edu.tw') or '.edu.' in host:
+        return '學校網站（%s）' % host
+    if host.endswith('.gov.tw') or '.gov.' in host:
+        return '政府網站（%s）' % host
+    return host or '來源網站'
+
+def _dx_urls_in(text):
+    urls = []
+    for u in _sm_re.findall(r'https?://[^\s）)】」]+', str(text or '')):
+        u = u.rstrip('，。；;、')
+        if u not in urls:
+            urls.append(u)
+    return urls
+
+def _dx_format_sources(out):
+    out = str(out or '').strip()
+    urls = _dx_urls_in(out)
+    if not urls:
+        if '查不到' not in out:
+            out += '\n\n我查不到可靠來源，先不附假連結；可以換個關鍵字，或貼官方頁面給我再查。'
+        return out
+    keep = urls[:3]
+    lines, in_sources = [], False
+    for raw in out.splitlines():
+        line = raw.strip()
+        if _sm_re.match(r'^(來源|參考來源|資料來源|參考資料)[:：]?$', line):
+            in_sources = True
+            continue
+        line_urls = _dx_urls_in(line)
+        if line_urls and all(u not in keep for u in line_urls):
+            continue
+        if in_sources and line_urls:
+            continue
+        if in_sources and _sm_re.match(r'^[-・•]?\s*\d*[.、)]?\s*$', line):
+            continue
+        lines.append(raw.rstrip())
+    body = '\n'.join(lines).strip()
+    # 正文裡若已含連結就不再重複整段列出，只補齊名稱與數量說明
+    body_urls = _dx_urls_in(body)
+    src_lines = ['來源：']
+    for u in keep:
+        src_lines.append('- %s %s' % (_dx_source_name(u), u))
+    if len(keep) == 1:
+        src_lines.append('（目前只查到1個可靠來源，建議再對照官方公告。）')
+    return body + '\n\n' + '\n'.join(src_lines)
+
+def _dx_strip_sources(out):
+    lines, in_sources = [], False
+    for raw in str(out or '').splitlines():
+        line = raw.strip()
+        if _sm_re.match(r'^(來源|參考來源|資料來源|參考資料)[:：]?', line):
+            in_sources = True
+            continue
+        if in_sources:
+            continue
+        if _dx_urls_in(line) and len(line) < 160:
+            continue
+        lines.append(raw.rstrip())
+    return '\n'.join(lines).strip()
+
+try:
+    _dx_prev_want_sources = _sm_want_sources
+    def _sm_want_sources(text):
+        try:
+            mode = _sm_ensure(CURRENT.get('key')).get('mode')
+        except Exception:
+            mode = None
+        if mode == 'casual':
+            return _dx_asks_source(text)
+        return bool(_dx_prev_want_sources(text) or _dx_is_fact_question(text))
+except Exception:
+    pass
+
+try:
+    _dx_prev_sm_search = _sm_search
+    def _sm_search(key, st, query, style, want_sources=False, extra_instruction='', source_scope=None):
+        if want_sources:
+            extra_instruction = (str(extra_instruction or '') + '\n這是事實查證：請交叉比對多個來源；來源不一致或查不到要明說，不要捏造連結；回答末尾附2到3個可點來源連結並標明來源名稱，不要只給編號或佔位字。').strip()
+        out = _dx_prev_sm_search(key, st, query, style, want_sources, extra_instruction, source_scope)
+        if want_sources and out:
+            out = _dx_format_sources(out)
+        return out
+except Exception:
+    pass
+
+_dx_prev_will_think = _sm_will_think
+def _sm_will_think(clean, st, group=False, mentioned=False):
+    if (st.get('mode') in ('rigorous', 'discussion')) and _dx_is_fact_question(clean):
+        return True
+    return _dx_prev_will_think(clean, st, group, mentioned)
+
+def _dx_fact_answer(st, clean, sender, style):
+    proj = st['project_state']
+    query = clean
+    if _dx_asks_source(clean) and len(clean) <= 12:
+        query = proj.get('ai_qa_last_question') or clean
+        if query == clean:
+            for m in reversed(st.get('rigorous_recent') or []):
+                if isinstance(m, dict) and m.get('sender') not in ('AI問答', '小幫手', '共學小幫手'):
+                    query = str(m.get('text') or clean)
+                    break
+    out = _sm_search(CURRENT.get('key'), st, query, style, True)
+    if not out:
+        out = '我查不到可靠來源，先不附假連結；可以換個關鍵字，或貼官方頁面給我再查。'
+    out = _dx_clean_text_out(_dx_format_sources(out), st, sender, clean)
+    if style == 'rigorous':
+        for key_name in ('rigorous_recent', 'ai_qa_recent'):
+            lst = st.setdefault(key_name, [])
+            lst.append({'sender': sender or '組員', 'text': clean})
+            lst.append({'sender': 'AI問答', 'text': out})
+            del lst[:-40]
+        proj['ai_qa_last_answer'] = out
+        proj['ai_qa_last_question'] = query
+    return out
+
+_dx_handle_v4 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    compact = _sm_re.sub(r'\s+', '', clean)
+    mode = st.get('mode') or 'discussion'
+    quiet = st.get('reply_policy') == 'quiet'
+    cat, kind, arg = _sm_classify(clean, st)
+    is_help = cat == 'explicit' and kind == 'help'
+    # 事實查證型：AI問答與討論被@都附來源；核心/明確指令仍走既有流程（查資料指令已強制附來源）
+    if not quiet and cat not in ('core', 'explicit', 'switch') and _dx_is_fact_question(clean):
+        if mode == 'rigorous':
+            return _dx_fact_answer(st, clean, sender, 'rigorous')
+        if mode == 'discussion' and (mentioned or not group):
+            _dx_append_discussion(st, sender, clean)
+            return _dx_fact_answer(st, clean, sender, 'formal')
+        if mode == 'casual' and _dx_asks_source(clean):
+            return _dx_fact_answer(st, clean, sender, 'casual')
+    res = _dx_handle_v4(text, group, sender, mentioned)
+    if not res:
+        return res
+    # 想內容型與閒聊不硬塞來源
+    if not _dx_asks_source(clean) and not _dx_is_fact_question(clean):
+        if isinstance(res, tuple):
+            res = (_dx_strip_sources(res[0]), res[1])
+        elif isinstance(res, str):
+            res = _dx_strip_sources(res)
+    elif mode == 'casual' and not _dx_asks_source(clean):
+        if isinstance(res, tuple):
+            res = (_dx_strip_sources(res[0]), res[1])
+        elif isinstance(res, str):
+            res = _dx_strip_sources(res)
+    if is_help:
+        if isinstance(res, tuple) and '查規則數據會附來源' not in str(res[0]):
+            res = (str(res[0]).rstrip() + '\n' + _DX_SOURCE_LINE, res[1])
+        elif isinstance(res, str) and '查規則數據會附來源' not in res:
+            res = res.rstrip() + '\n' + _DX_SOURCE_LINE
+    return res
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
