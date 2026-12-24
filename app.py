@@ -5713,3 +5713,18 @@ except Exception: pass
 try: HELP=HELP.replace(_PF_OLD_IDEA,_PF_IDEA)
 except Exception: pass
 _PF_ADHD='🧠 認識ADHD\n\nADHD是注意力不足過動症，常見表現包括注意力不足、過動與衝動。偶爾分心不等於ADHD；診斷需專業評估，且症狀需持續、跨情境並影響功能。\n\n共學支持：一次一步、任務拆小、友善提醒。\n\n'+_PF_IDEA+'\n共學外接大腦讓思緒先被接住、提醒友善不羞辱，讓每位組員都能找到參與的位置。\n\n'+_PF_SOURCES
+_PF_IDEA=_PF_IDEA.replace('♡ 我在 ♡\n','創作理念：')
+_PF_ADHD=_PF_ADHD.replace('♡ 我在 ♡\n','創作理念：')
+try: WELCOME=WELCOME.replace('♡ 我在 ♡\n','創作理念：')
+except Exception: pass
+try: HELP=HELP.replace('♡ 我在 ♡\n','創作理念：')
+except Exception: pass
+_pf_prev_handle4=handle
+_PF_SRC4=r'''
+def handle(text,group=False,sender=None,mentioned=False):
+§result=_pf_prev_handle4(text,group,sender,mentioned)
+§if isinstance(result,tuple) and result: return (str(result[0]).replace('♡ 我在 ♡\n','創作理念：'),)+tuple(result[1:])
+§if isinstance(result,str): return result.replace('♡ 我在 ♡\n','創作理念：')
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC4.splitlines()),globals())
