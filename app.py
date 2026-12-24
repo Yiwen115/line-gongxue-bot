@@ -5301,5 +5301,109 @@ def handle(text, group=False, sender=None, mentioned=False):
         return (txt, buttons)
     return txt
 
+# ===== 2026-12-24 開AI問答選項 + 說明同步 =====
+HELP = ('共學小幫手\n'
+        '討論模式：平常安靜記錄，@我短答，一次一步。需要詳細點「開AI問答」。\n'
+        'AI問答：不用@，可長篇想內容、查來源；說「採用這個」才放進討論。\n'
+        '專案：討論統整、報告目錄、確認目錄、智慧分工、任務進度、修改目錄、修改分工。\n'
+        '閒聊版：自然聊。安靜模式：完全不回也不記錄。\n'
+        '潤詞：潤詞 加空格加句子。匯出：匯出Word、匯出PDF。\n'
+        '點下面選項就好，要選時回數字也可以。')
+WELCOME = '嗨，我是共學小幫手。討論模式@我短答；需要詳細點「開AI問答」；打「使用說明」看選項。'
+MODE_BUTTONS = [('開AI問答', '開AI問答'), ('討論統整', '討論統整'), ('閒聊版', '閒聊版')]
+_DX_HELP_BUTTONS = [('開AI問答', '開AI問答'), ('討論統整', '討論統整'), ('報告目錄', '報告目錄'), ('智慧分工', '智慧分工'), ('閒聊版', '閒聊版'), ('安靜模式', '安靜模式')]
+
+def _dx_clean_visible(t):
+    lines = []
+    for line in str(t or '').splitlines():
+        if any(w in line for w in ('思考中', '匿名進度', '六格', '舊流程')):
+            continue
+        lines.append(line.replace('嚴謹模式', 'AI問答').replace('嚴謹版', 'AI問答'))
+    return '\n'.join(lines).strip()
+
+_dx_handle_v10 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    proj = st['project_state']
+    clean = _sm_clean_text(text)
+    compact = _sm_re.sub(r'\s+', '', clean)
+    mode = st.get('mode') or 'discussion'
+    quiet = st.get('reply_policy') == 'quiet'
+    cat, kind, arg = _sm_classify(clean, st)
+    if not quiet and cat == 'explicit' and kind == 'help':
+        return (HELP, _DX_HELP_BUTTONS)
+    if not quiet and compact in ('開AI問答', '開啟AI問答', '開ai問答'):
+        last_q = proj.get('last_discussion_question') or proj.get('ai_qa_last_question') or ''
+        if mode != 'rigorous':
+            proj['ai_qa_from'] = mode
+        st['mode'] = 'rigorous'
+        proj['pending_action'] = ''
+        _sm_sync(st)
+        if last_q:
+            if _dx_is_fact_question(last_q):
+                ans = _dx_fact_answer(st, last_q, sender, 'rigorous')
+            else:
+                ans = _dx_ai_qa_answer(st, last_q, sender)
+            return _dx_clean_visible('好，開AI問答。\n' + _dx_plain(ans))
+        return '好，開AI問答。直接問我就好，不用@。'
+    if not quiet and compact in ('先這樣就好', '先這樣'):
+        return '好，先這樣。需要時再@我。'
+    res = _dx_handle_v10(text, group, sender, mentioned)
+    if not res:
+        return res
+    buttons = []
+    txt = res
+    if isinstance(res, tuple):
+        txt, buttons = res[0], list(res[1] or [])
+    if not isinstance(txt, str):
+        return res
+    txt = _dx_clean_visible(txt)
+    buttons = [(_dx_clean_visible(b[0]), _dx_clean_visible(b[1])) if isinstance(b, (list, tuple)) and len(b) >= 2 else b for b in buttons]
+    detailed = any(w in clean for w in ('架構', '建議', '想內容', '需要什麼內容', '需要有什麼內容', '查資料', '截止', '評分', '規則', '數據', '怎麼寫', '企劃', '大綱'))
+    if mode == 'discussion' and not quiet and (mentioned or not group) and detailed and not _dx_is_yesno(clean) and cat not in ('core', 'explicit', 'switch'):
+        proj['last_discussion_question'] = clean
+        _sm_sync(st)
+        txt = '\n'.join([x for x in txt.splitlines() if '下一步：需要完整版' not in x]).strip()
+        txt += '\n需要詳細嗎？點下面選。'
+        return (txt, [('開AI問答', '開AI問答'), ('先這樣就好', '先這樣就好')])
+    if buttons:
+        return (txt, buttons)
+    return txt
+
+# ===== 2026-12-24 討論不用特意簡答 =====
+HELP = HELP.replace('討論模式：平常安靜記錄，@我短答，一次一步。需要詳細點「開AI問答」。', '討論模式：平常安靜記錄，@我直接回答，也能整理目錄分工。需要更詳細點「開AI問答」。')
+HELP = HELP.replace('AI問答：不用@，可長篇想內容、查來源；說「採用這個」才放進討論。', 'AI問答：不用@，詳細想內容、查來源；說「採用這個」才放進討論。')
+WELCOME = '嗨，我是共學小幫手。討論模式@我直接問；需要詳細點「開AI問答」；打「使用說明」看選項。'
+
+_dx_prev_cap2 = _dx_cap
+def _dx_cap(t, max_lines, max_chars):
+    try:
+        mode = _sm_ensure(CURRENT.get('key')).get('mode')
+    except Exception:
+        mode = None
+    if mode == 'discussion' and max_lines >= 6:
+        return _dx_prev_cap2(t, 12, 1100)
+    return _dx_prev_cap2(t, max_lines, max_chars)
+
+_dx_handle_v11 = handle
+def handle(text, group=False, sender=None, mentioned=False):
+    st = _sm_ensure(CURRENT.get('key'))
+    clean = _sm_clean_text(text)
+    mode = st.get('mode') or 'discussion'
+    cat, kind, arg = _sm_classify(clean, st)
+    res = _dx_handle_v11(text, group, sender, mentioned)
+    if not res:
+        return res
+    buttons = []
+    txt = res
+    if isinstance(res, tuple):
+        txt, buttons = res[0], list(res[1] or [])
+    if isinstance(txt, str):
+        txt = txt.replace('討論模式：平常安靜記錄，@我短答，一次一步。需要詳細點「開AI問答」。', '討論模式：平常安靜記錄，@我直接回答，也能整理目錄分工。需要更詳細點「開AI問答」。')
+        txt = '\n'.join([x for x in txt.splitlines() if '下一步：需要完整版就打' not in x]).strip()
+    if buttons:
+        return (txt, buttons)
+    return txt
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
