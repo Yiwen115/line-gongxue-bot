@@ -5502,3 +5502,177 @@ def handle(text, group=False, sender=None, mentioned=False):
     return (out, btns) if is_tuple else out
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
+
+# PF fix 2026-12-24 polish/name (section sign = indent, decoded below)
+_PF_SRC=r'''
+import time as _pf_time, json as _pf_json
+_PF_BANNED=('依循規範','重點放第一句','一次只給一個下一步','保持短而清楚','精簡回覆','一次一個步驟','系統提示','模式規則','請依循','回覆規則','內部規則','立刻修正','馬上修正','人名原樣','不得音譯','已記錄真人')
+_PF_LABELS=('溫和版','堅定版','正式版')
+_PF_LAST={}
+_pf_prev_handle=handle
+_pf_prev_ai=ai
+def _pf_norm(s):
+§return re.sub(r'[\s，。！？!?、；;：:「」『』"\']','',str(s or ''))
+def _pf_clean(s):
+§s=str(s or '').strip()
+§s=re.sub(r'[\U0001F300-\U0001FAFF\u2600-\u27BF]','',s)
+§s=re.sub(r'^(溫和版|堅定版|正式版|簡短版)\s*[:：]\s*','',s)
+§return s.strip(' \n"')
+def _pf_known_names():
+§names=[]
+§try:
+§§cur=globals().get('CURRENT') or ''
+§§for uid,nm in (MEMBERS.get(cur) or {}).items():
+§§§if nm and nm not in names: names.append(str(nm))
+§except Exception:
+§§pass
+§return names
+def _pf_fix_names(out,prompt=''):
+§if not out: return out
+§known=_pf_known_names(); src=str(prompt or '')
+§if 'MILLI' in known or 'MILLI' in src:
+§§out=out.replace('米莉','MILLI').replace('米麗','MILLI').replace('米利','MILLI')
+§if '恩齊' not in known and '恩齊' not in src:
+§§out=out.replace('@恩齊','待確認').replace('恩齊','待確認')
+§def _rep(m):
+§§nm=m.group(1)
+§§return '@'+nm if (nm in known or nm in src) else '待確認'
+§return re.sub(r'@([A-Za-z][A-Za-z0-9_.-]{1,30})',_rep,out)
+def _pf_strip_banned(out):
+§if not out: return out
+§lines=[]
+§for ln in str(out).split('\n'):
+§§if any(b in ln for b in _PF_BANNED):
+§§§parts=re.split(r'(?<=[。！？!?；;])',ln)
+§§§ln=''.join(p for p in parts if not any(b in p for b in _PF_BANNED)).strip()
+§§§if not ln: continue
+§§lines.append(ln)
+§return '\n'.join(lines).strip()
+def ai(prompt):
+§known=_pf_known_names()
+§extra='\n人名原樣保留群組顯示名稱與訊息中寫法，不得音譯、翻譯、改中文名或猜本名；例如顯示MILLI就寫MILLI。只用已實際發言成員的顯示名稱，不得捏造第三人；@標記只能用已記錄真人顯示名，否則寫待確認。'
+§if known: extra+='已記錄成員顯示名稱：'+'、'.join(known)+'。'
+§out=_pf_prev_ai(str(prompt)+extra)
+§return _pf_fix_names(_pf_strip_banned(out),prompt)
+def _pf_known_polish(s):
+§t=_pf_norm(s)
+§if '不負責任' in t:
+§§return ['這件事這樣處理，我覺得有點不負責任，可以再確認一下嗎？','這件事的處理方式不夠負責，請把後續補上。','此事的處理方式仍有責任歸屬不清之處，建議再確認後續分工。']
+§if t in ('你想怎樣','你想怎樣啦','你到底想怎樣'):
+§§return ['你希望怎麼處理呢？','請你直接說你希望怎麼處理。','請說明您希望採取的處理方式。']
+§if '好了沒' in t:
+§§return ['請問你那邊完成了嗎？','請確認目前是否已經完成。','請告知目前的完成進度。']
+§if '會不會用' in t:
+§§return ['這個你會使用嗎？需要我說明嗎？','請先確認這個功能的使用方式。','請確認您是否熟悉此功能的操作方式。']
+§if '一直拖' in t or t=='不要拖':
+§§return ['這件事不要再往後延了，可以先處理嗎？','這件事請不要再延後，請依約定時間完成。','此事請勿再延宕，請依約定時間完成。']
+§if '做不完' in t:
+§§return ['我目前真的做不完，可以調整一下嗎？','我目前無法在期限內完成，需要調整分工或時間。','我目前無法於期限內完成，建議調整分工或期限。']
+§return None
+def _pf_direct_ai(prompt):
+§try:
+§§r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key='+GEMINI,json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.2}},timeout=30)
+§§return r.json()['candidates'][0]['content']['parts'][0]['text']
+§except Exception:
+§§return ''
+def _pf_valid(orig,versions):
+§if not versions or len(versions)!=3: return False
+§seen=set()
+§for v in versions:
+§§v=_pf_clean(v)
+§§if not v or len(v)>max(80,len(orig)*4): return False
+§§if any(b in v for b in _PF_BANNED): return False
+§§if _pf_norm(v)==_pf_norm(orig): return False
+§§if _pf_norm(v) in seen: return False
+§§seen.add(_pf_norm(v))
+§return True
+def _pf_fallback(orig):
+§base=orig.strip(' 。！？!?')
+§base=base.replace('你到底','你').replace('到底','').replace('真的很','').replace('真的','').replace('啊','').replace('啦','')
+§return ['不好意思，想跟你確認一下，'+base+'，可以嗎？','請你確認，'+base+'。','想向您確認，'+base+'，謝謝。']
+def _pf_polish(orig):
+§known=_pf_known_polish(orig)
+§if known: return known
+§prompt=('你是潤詞工具，只改寫使用者給的這一句。保留原意、說話者立場、對象、問句或陳述句型與情緒強度；不新增命令、解釋、建議、道歉、理解對方狀況或任何規則說明。'
+§'輸出三版：溫和版降低攻擊性但意思不變；堅定版清楚表達界線或需求但不辱罵、不命令對方立刻修正；正式版適合傳老師或正式場合。不要簡短版，不要表情符號，每版一句，不得照抄原句。'
+§'範例一：你這樣真的很不負責任 -> 溫和版「這件事這樣處理，我覺得有點不負責任，可以再確認一下嗎？」堅定版「這件事的處理方式不夠負責，請把後續補上。」正式版「此事的處理方式仍有責任歸屬不清之處，建議再確認後續分工。」'
+§'範例二：你想怎樣 -> 溫和版「你希望怎麼處理呢？」堅定版「請你直接說你希望怎麼處理。」正式版「請說明您希望採取的處理方式。」'
+§'只輸出JSON物件，鍵為溫和版、堅定版、正式版，不要其他文字。原句：「'+orig+'」')
+§for attempt in range(2):
+§§raw=_pf_direct_ai(prompt if attempt==0 else prompt+'\n上一版不合格，請重新改寫，仍只輸出JSON。')
+§§try:
+§§§m=re.search(r'\{.*\}',raw or '',re.S)
+§§§d=_pf_json.loads(m.group(0)) if m else {}
+§§§versions=[_pf_clean(d.get(k,'')) for k in _PF_LABELS]
+§§except Exception:
+§§§versions=[]
+§§versions=[_pf_strip_banned(v) for v in versions]
+§§if _pf_valid(orig,versions): return versions
+§fb=_pf_fallback(orig)
+§return fb if _pf_valid(orig,fb) else ['這件事想再跟你確認一下，可以嗎？','這件事請你明確確認。','此事想向您再確認，謝謝。']
+def _pf_help_fix(result):
+§note='\n✏️ 潤詞：輸入「潤詞 你想說的話」，會給溫和版、堅定版、正式版；潤詞後點選項或回數字 1、2、3，只回對應那一句供複製。'
+§if isinstance(result,tuple) and result:
+§§txt=re.sub(r'[^\n]*簡短版[^\n]*\n?','',str(result[0]))
+§§if '潤詞後點選項或回數字' not in txt: txt=txt.rstrip()+note
+§§return (txt,)+tuple(result[1:])
+§if isinstance(result,str) and result:
+§§txt=re.sub(r'[^\n]*簡短版[^\n]*\n?','',result)
+§§if '潤詞後點選項或回數字' not in txt: txt=txt.rstrip()+note
+§§return txt
+§return result
+def handle(text,cid,uid,token,ev):
+§t=str(text or '').strip(); key=(cid or '',uid or ''); sel=None
+§if t in _PF_LABELS: sel=_PF_LABELS.index(t)
+§elif t in ('1','2','3','１','２','３'): sel='123１２３'.index(t)%3
+§if sel is not None:
+§§rec=_PF_LAST.get(key) or _PF_LAST.get((cid or '',''))
+§§if rec and _pf_time.time()-rec[0]<1800: return rec[1][sel]
+§§if t in _PF_LABELS: return '請先輸入「潤詞 你想說的話」，產生三版後再點選項或回數字 1、2、3。'
+§m=re.match(r'^潤詞(?:\s+|[:：]\s*)(.+)$',t,re.S)
+§if m or t=='潤詞':
+§§orig=(m.group(1).strip() if m else '')
+§§if not orig: return '請貼上想潤詞的句子，例如：潤詞 你想怎樣'
+§§versions=_pf_polish(orig)
+§§_PF_LAST[key]=(_pf_time.time(),versions); _PF_LAST[(cid or '','')]=(_pf_time.time(),versions)
+§§out='✏️ 潤詞三版\n\n1. 溫和版：'+versions[0]+'\n\n2. 堅定版：'+versions[1]+'\n\n3. 正式版：'+versions[2]+'\n\n點下方選項，或回 1、2、3，只回那一句供複製。'
+§§return (out,[(k,k) for k in _PF_LABELS])
+§result=_pf_prev_handle(text,cid,uid,token,ev)
+§if t.lower() in ('help','使用說明','說明','功能','選單','認識共學') or '使用說明' in t: result=_pf_help_fix(result)
+§if any(k in t for k in ('統整','目錄','分工','進度','依人')):
+§§if isinstance(result,tuple) and result: result=(_pf_fix_names(_pf_strip_banned(str(result[0])),t),)+tuple(result[1:])
+§§elif isinstance(result,str): result=_pf_fix_names(_pf_strip_banned(result),t)
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§','    ') for _l in _PF_SRC.splitlines()),globals())
+_PF_SRC2=r'''
+def _pf_direct_ai(prompt):
+§try:
+§§r=requests.post('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',headers={'x-goog-api-key':GEMINI,'Content-Type':'application/json'},json={'contents':[{'parts':[{'text':prompt}]}],'generationConfig':{'temperature':0.2}},timeout=30)
+§§return r.json()['candidates'][0]['content']['parts'][0]['text']
+§except Exception:
+§§return ''
+def handle(text,group=False,sender=None,mentioned=False):
+§t=str(text or '').strip(); cid=globals().get('CURRENT') or ''; key=(cid,sender or ''); sel=None
+§if t in _PF_LABELS: sel=_PF_LABELS.index(t)
+§elif t in ('1','2','3','１','２','３'): sel='123１２３'.index(t)%3
+§if sel is not None:
+§§rec=_PF_LAST.get(key) or _PF_LAST.get((cid,''))
+§§if rec and _pf_time.time()-rec[0]<1800: return rec[1][sel]
+§§if t in _PF_LABELS: return '請先輸入「潤詞 你想說的話」，產生三版後再點選項或回數字 1、2、3。'
+§m=re.match(r'^潤詞(?:\s+|[:：]\s*)(.+)$',t,re.S)
+§if m or t=='潤詞':
+§§orig=(m.group(1).strip() if m else '')
+§§if not orig: return '請貼上想潤詞的句子，例如：潤詞 你想怎樣'
+§§versions=_pf_polish(orig)
+§§_PF_LAST[key]=(_pf_time.time(),versions); _PF_LAST[(cid,'')]=(_pf_time.time(),versions)
+§§out='✏️ 潤詞三版\n\n1. 溫和版：'+versions[0]+'\n\n2. 堅定版：'+versions[1]+'\n\n3. 正式版：'+versions[2]+'\n\n點下方選項，或回 1、2、3，只回那一句供複製。'
+§§return (out,[(k,k) for k in _PF_LABELS])
+§result=_pf_prev_handle(text,group,sender,mentioned)
+§if t.lower() in ('help','使用說明','說明','功能','選單','認識共學') or '使用說明' in t: result=_pf_help_fix(result)
+§if any(k in t for k in ('統整','目錄','分工','進度','依人')):
+§§if isinstance(result,tuple) and result: result=(_pf_fix_names(_pf_strip_banned(str(result[0])),t),)+tuple(result[1:])
+§§elif isinstance(result,str): result=_pf_fix_names(_pf_strip_banned(result),t)
+§return result
+'''
+exec('\n'.join(_l.strip().replace('§',' ') for _l in _PF_SRC2.splitlines()),globals())
