@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v12-20261226"
+VERSION = "simple-v13-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -152,8 +152,27 @@ def do_outline(st):
     st["outline"] = items[:7]
     return "報告目錄：\n" + "\n".join(f"{i+1}、{t}" for i, t in enumerate(st["outline"]))
 
-def do_assign(st, lottery):
-    members = []
+def group_member_names(group_id):
+    names = []
+    if not LINE_TOKEN or not group_id:
+        return names
+    try:
+        r = requests.get(f"https://api.line.me/v2/bot/group/{group_id}/members/ids",
+                         headers={"Authorization": f"Bearer {LINE_TOKEN}"}, timeout=8)
+        if r.ok:
+            for uid in r.json().get("memberIds", []):
+                n = profile_name(group_id, uid)
+                if n not in names and n != "成員":
+                    names.append(n)
+    except Exception:
+        pass
+    return names
+
+def do_assign(st, lottery, group_id=None):
+    members = group_member_names(group_id)
+    for n in st.get("members", []):
+        if n not in members:
+            members.append(n)
     for n, _ in st["msgs"]:
         if n not in members and n not in ("成員", "圖片"):
             members.append(n)
@@ -181,7 +200,7 @@ def do_assign(st, lottery):
     st["assignment"] = pairs
     return "分工好了：\n" + "\n".join(f"@{n} {t}" for n, t in pairs)
 
-def handle(st, name, raw):
+def handle(st, name, raw, group_id=None):
     """回傳要回覆的文字，None代表不回。"""
     text = raw.replace("@共學小幫手", "").strip()
     mentioned = "共學小幫手" in raw
@@ -204,7 +223,7 @@ def handle(st, name, raw):
     if "目錄" in core and len(core) <= 10:
         return do_outline(st)
     if "分工" in text and len(text) <= 12:
-        return do_assign(st, lottery=("抽籤" in text or "隨機" in text))
+        return do_assign(st, lottery=("抽籤" in text or "隨機" in text), group_id=group_id)
     if text.startswith("潤詞"):
         sentence = text[2:].strip(" ：:")
         if not sentence:
@@ -278,7 +297,7 @@ def webhook():
             from urllib.parse import unquote
             text = unquote(m.group(1)) if m else data
             name = profile_name(src.get("groupId"), src.get("userId"))
-            out = handle(st, name, text)
+            out = handle(st, name, text, src.get("groupId"))
             if out:
                 reply(ev.get("replyToken"), out)
             continue
@@ -310,6 +329,11 @@ def webhook():
         if any(m.get("isSelf") for m in mentionees) and "共學小幫手" not in raw:
             raw = "@共學小幫手 " + raw
         name = profile_name(src.get("groupId"), src.get("userId"))
+        st.setdefault("members", [])
+        for cand in [name] + [profile_name(src.get("groupId"), m.get("userId"))
+                              for m in mentionees if not m.get("isSelf") and m.get("userId")]:
+            if cand not in st["members"] and cand != "成員":
+                st["members"].append(cand)
         if not st["quiet"]:
             plain = raw.replace("@共學小幫手", "").strip()
             cmds = ("安靜", "安靜模式", "統整", "討論統整", "目錄", "報告目錄",
@@ -320,7 +344,7 @@ def webhook():
                     and "共學小幫手" not in plain):
                 st["msgs"].append((name, plain))
                 st["msgs"] = st["msgs"][-80:]
-        out = handle(st, name, raw)
+        out = handle(st, name, raw, src.get("groupId"))
         if out:
             reply(ev.get("replyToken"), out)
     return "OK"
