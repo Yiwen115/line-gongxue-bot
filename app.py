@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v6-20261226"
+VERSION = "simple-v7-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -42,7 +42,7 @@ def clean(text):
 def gemini_image(prompt, img_bytes, mime="image/jpeg"):
     if not GEMINI_KEY or not img_bytes:
         return ""
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+    for model in ("gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash"):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -62,7 +62,7 @@ def gemini_image(prompt, img_bytes, mime="image/jpeg"):
 def gemini(prompt, max_tokens=500):
     if not GEMINI_KEY:
         return ""
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+    for model in ("gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash"):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
