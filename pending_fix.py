@@ -681,7 +681,7 @@ def _v2_install(app,G):
    r=run('重新分工');checks['redo_asks_method']='自動抽籤' in btn(r)
    r=run('分工抽籤');checks['lottery_buttons']=all(x in btn(r) for x in ('確認分工','重新抽籤'))
    lines=[ln for ln in txt(r).splitlines() if '：' in ln];checks['lottery_each_once']=all(txt(r).count(x)==1 for x in ('海報','影片','報告'))
-   from collections import Counter;cnt=Counter(ln.split('：')[0] for ln in lines);checks['lottery_balanced']=len(cnt)==2 and max(cnt.values())-min(cnt.values())<=1
+   from collections import Counter;cnt=Counter(ln.split('：')[0] for ln in lines);checks['lottery_balanced']=len(cnt)==2 and max(cnt.values())-min(cnt.values())<=1; details['lottery_reply']=txt(r); details['lottery_cnt']=dict(cnt)
    r=run('記帳 海報影印 300 我先付');checks['expense_ask_split']=all(x in btn(r) for x in ('兩人平分','不用分，我自己出'));checks['expense_no_debt_yet']='MILLI 給 Nzz' not in txt(r)
    r=run('分帳平分');checks['expense_split_150']='150' in txt(r) and 'MILLI 給 Nzz 150' in txt(r) and bool(btn(r))
    r=run('記帳 影印費 80 我先付 不用分');checks['expense_no_split']='不產生欠款' in txt(r)
@@ -759,7 +759,7 @@ def install(app,G):
    _h=G['handle']
    def h5(*a,**kw):
     r=_h(*a,**kw)
-    if isinstance(r,(list,tuple)) and r and isinstance(r[0],str): return (r[0].replace('抽籤結果（待確認）：','抽籤結果（待確認）'),)+tuple(r[1:])
+    if isinstance(r,(list,tuple)) and r and isinstance(r[0],str): return (r[0].replace('抽籤結果（待確認）','抽籤結果（待確認）'),)+tuple(r[1:])
     return r
    G['handle']=h5;G['_v2_wrapped5']=True
  app.before_request(_wrap5)
@@ -829,6 +829,16 @@ def install(app, G):
                 out.append(n)
             if isinstance(m, dict) and n and (m.get('user_id') or m.get('userId')):
                 proj.setdefault('member_ids', {})[n] = m.get('user_id') or m.get('userId')
+        extra = list((proj.get('member_ids') or {}).keys()) + list((proj.get('member_roles') or {}).keys())
+        dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
+        for it in dx.get('items') or []:
+            if isinstance(it, (list, tuple)) and it: extra.append(it[0])
+        for ln in str(proj.get('assignments') or '').splitlines():
+            if ':' in ln or '：' in ln: extra.append(re.split(r'[:：]', ln)[0])
+            elif ln.strip(): extra += re.split(r'\s*(?:與|和|、|,)\s*', ln.strip())
+        for n in extra:
+            n = re.sub(r'（待確認）$', '', str(n or '').strip().lstrip('@')).strip()
+            if n and n not in BOT_NAMES and n not in ('修改', '確認', '分工', '目錄', '抽籤結果', '按照目錄分的分工', '待確認', '使用者') and len(n) <= 30 and n not in out: out.append(n)
         proj['members'] = out
         return out
     def add_member(proj, name, user_id=None, role=None, confirmed=None):
@@ -912,8 +922,8 @@ def install(app, G):
         dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
         dx.update({'items': [[n, t] for n, t in assigned], 'awaiting': 'confirm', 'confirmed': False})
         proj['dx2'] = dx; save(st)
-        head = '抽籤結果（待確認）：' if mode == 'lottery' else '按照目錄分的分工（待確認）：'
-        lines = ['@%s：%s' % (display_name(proj, n), t) for n, t in assigned]
+        head = '抽籤結果（待確認）' if mode == 'lottery' else '按照目錄分的分工（待確認）'
+        lines = [('%s%s：%s' % ('@' if (proj.get('member_ids') or {}).get(n) else '', display_name(proj, n), t)) for n, t in assigned]
         unc = [n for n in ms if n in (proj.get('member_unconfirmed') or []) and not (proj.get('member_ids') or {}).get(n)]
         note = ('\n' + '、'.join(unc) + ' 尚未在群組講話，先列入分工並標待確認；對方講一句話或被正確標記後就能真標記。') if unc else ''
         return head + '\n' + '\n'.join(lines) + note + '\n點下方按鈕就好', (LOTTERY_B if mode == 'lottery' else ASSIGN_B)
@@ -932,7 +942,7 @@ def install(app, G):
         s = re.sub(r'[啊呀喔哦啦呢。！!？?\s]+$', '', s)
         s = re.sub(r'(一起分|一起|加入|分工)$', '', s).strip()
         parts = [p.strip().lstrip('@') for p in re.split(r'[、,，/]|\s+(?:和|與|跟)\s+|\s+', s) if p.strip()]
-        bad = ('趕快分', '分工', '抽籤', '目錄', '確認', '取消', '為什麼', '怎麼', '什麼', '負責')
+        bad = ('修改', '確認', '趕快分', '分工', '抽籤', '目錄', '確認', '取消', '為什麼', '怎麼', '什麼', '負責')
         if parts and len(parts) <= 4 and all(1 <= len(p) <= 30 and not any(b in p for b in bad) for p in parts):
             return [(p, None) for p in parts]
         return []
@@ -1079,7 +1089,7 @@ def install(app, G):
         checks = {}; details = {}
         try:
             old = old_self(); data = old.get_json() if hasattr(old, 'get_json') else {}
-            if isinstance(data, dict): checks['old_pass'] = bool(data.get('pass')); details['old_checks'] = data.get('checks')
+            if isinstance(data, dict): checks['old_pass'] = bool(data.get('pass')); details['old_checks'] = data.get('checks'); details['old_details'] = data.get('details')
         except Exception as e: checks['old_pass'] = False; details['old_error'] = str(e)
         key = '__v8_selftest__'; prev = G.get('CURRENT')
         def txt(r): return r[0] if isinstance(r, (list, tuple)) else str(r or '')
