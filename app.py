@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v4-20261226"
+VERSION = "simple-v5-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -54,7 +54,7 @@ def gemini_image(prompt, img_bytes, mime="image/jpeg"):
             if r.ok:
                 parts = r.json()["candidates"][0]["content"]["parts"]
                 return clean("".join(p.get("text", "") for p in parts))
-            globals()["LAST_ERR"] = f"image {model} {r.status_code} {r.text[:200]}"
+            globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | image {model} {r.status_code} {r.text[:160]}")[-900:]
         except Exception as e:
             globals()["LAST_ERR"] = f"image {model} {e}"
     return ""
@@ -73,7 +73,7 @@ def gemini(prompt, max_tokens=500):
             if r.ok:
                 parts = r.json()["candidates"][0]["content"]["parts"]
                 return clean("".join(p.get("text", "") for p in parts))
-            globals()["LAST_ERR"] = f"text {model} {r.status_code} {r.text[:200]}"
+            globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | text {model} {r.status_code} {r.text[:160]}")[-900:]
         except Exception as e:
             globals()["LAST_ERR"] = f"text {model} {e}"
     return ""
@@ -222,6 +222,21 @@ def index():
 @app.get("/health")
 def health():
     return jsonify(ok=True, version=VERSION, gemini_key=bool(GEMINI_KEY), last_err=LAST_ERR)
+
+@app.get("/models")
+def models():
+    if not GEMINI_KEY:
+        return jsonify(ok=False, err="no key")
+    try:
+        r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                         params={"key": GEMINI_KEY, "pageSize": 100}, timeout=15)
+        if r.ok:
+            names = [m.get("name","") for m in r.json().get("models", [])
+                     if "generateContent" in m.get("supportedGenerationMethods", [])]
+            return jsonify(ok=True, models=names)
+        return jsonify(ok=False, status=r.status_code, err=r.text[:300])
+    except Exception as e:
+        return jsonify(ok=False, err=str(e))
 
 @app.post("/webhook")
 def webhook():
