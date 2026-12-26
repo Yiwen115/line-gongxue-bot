@@ -1242,7 +1242,7 @@ def install(app, G):
             tasks = g.get(n) or []
             if tasks: lines.append('%s：%s' % (n, '、'.join(tasks)))
         nxt = ['%s 先做「%s」' % (n, g[n][0]) for n in ms if g.get(n)]
-        if nxt: lines.append('下一步：' + '；'.join(nxt) + '。')
+        if nxt: lines.append('下一步任務：' + '；'.join(nxt) + '。')
         return '\n'.join(lines), [('我的工作', '我的工作'), ('修改分工', '修改分工')]
     def wrap9():
         if G.get('_v9_wrapped') or not G.get('_v8_wrapped') or 'handle' not in G: return
@@ -1267,7 +1267,7 @@ def install(app, G):
                 dx.update({'items': [[n, t] for n, t in items], 'awaiting': '', 'confirmed': True}); proj['dx2'] = dx; save9(st)
                 lines = ['已確認分工：'] + ['%s：%s' % (n, t) for n, t in items]
                 g = grouped(items); nxt = ['%s 先做「%s」' % (n, g[n][0]) for n in ms if g.get(n)]
-                if nxt: lines.append('下一步：' + '；'.join(nxt) + '。')
+                if nxt: lines.append('下一步任務：' + '；'.join(nxt) + '。')
                 return '\n'.join(lines), [('任務進度', '任務進度'), ('修改分工', '修改分工')]
             result = orig(text, group, sender, mentioned, *a, **kw)
             try: sanitize(proj); save9(st)
