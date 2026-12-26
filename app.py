@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v10-20261226"
+VERSION = "simple-v11-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -34,7 +34,7 @@ HELP = """共學小幫手使用說明
 
 def clean(text):
     text = re.sub(r"\{[A-Za-z0-9_]+\}", "", text or "")
-    text = text.replace("**", "").replace("##", "").replace("#", "")
+    text = text.replace("**", "").replace("##", "").replace("#", "").replace("* ", "・")
     lines = [l.rstrip() for l in text.splitlines()
              if not l.strip().startswith("下一步")]
     return "\n".join(lines).strip()[:1900]
@@ -150,7 +150,7 @@ def do_outline(st):
     if len(items) < 3:
         items = ["主題背景與動機", "核心內容", "實作過程", "成果展示", "結論與反思"]
     st["outline"] = items[:7]
-    return "報告目錄：\n" + "\n".join(f"{i+1}，{t}" for i, t in enumerate(st["outline"]))
+    return "報告目錄：\n" + "\n".join(f"{i+1}、{t}" for i, t in enumerate(st["outline"]))
 
 def do_assign(st, lottery):
     members = []
