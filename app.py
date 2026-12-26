@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v11-20261226"
+VERSION = "simple-v12-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -34,7 +34,7 @@ HELP = """共學小幫手使用說明
 
 def clean(text):
     text = re.sub(r"\{[A-Za-z0-9_]+\}", "", text or "")
-    text = text.replace("**", "").replace("##", "").replace("#", "").replace("* ", "・")
+    text = text.replace("。", "，").replace("**", "").replace("##", "").replace("#", "").replace("* ", "・")
     lines = [l.rstrip() for l in text.splitlines()
              if not l.strip().startswith("下一步")]
     return "\n".join(lines).strip()[:1900]
@@ -209,8 +209,10 @@ def handle(st, name, raw):
         sentence = text[2:].strip(" ：:")
         if not sentence:
             return "打「潤詞＋你要改的句子」就好"
-        out = gemini(f"把這句話改成三版，每版一行，格式「溫和：…」「堅定：…」「正式：…」，"
-                     f"不要其他說明：{sentence}")
+        out = gemini("你是潤詞工具，使用者要把自己想說的話改得友善一點再傳給別人，"
+                     "改寫後仍是使用者對別人說的話，保留原意與說話者立場，不要變成回覆使用者、不要教訓使用者、不要用您的言論這種說法，"
+                     "改成三版，每版一行，格式「溫和：…」「堅定：…」「正式：…」，不要句號，不要其他說明，"
+                     f"原句：{sentence}")
         return out or f"溫和：{sentence}\n堅定：{sentence}\n正式：{sentence}"
     if text in ("我的工作", "我負責什麼"):
         mine = [t for n, t in st["assignment"] if n == name]
