@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v5-20261226"
+VERSION = "simple-v6-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -237,6 +237,12 @@ def models():
         return jsonify(ok=False, status=r.status_code, err=r.text[:300])
     except Exception as e:
         return jsonify(ok=False, err=str(e))
+
+@app.get("/selftest")
+def selftest():
+    globals()["LAST_ERR"] = ""
+    out = gemini("只回兩個字：正常", 50)
+    return jsonify(ok=bool(out), out=out, last_err=LAST_ERR, version=VERSION)
 
 @app.post("/webhook")
 def webhook():
