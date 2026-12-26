@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v16-20261226"
+VERSION = "simple-v17-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -181,15 +181,17 @@ def do_assign(st, lottery, group_id=None):
             members.append(n)
     if not members:
         return "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
-    tasks = list(st["outline"]) if st["outline"] else ["製作簡報", "整理資料"]
-    if not any("報告" in t for t in tasks):
-        tasks = tasks + ["上台報告"]
+    tasks = list(st["outline"]) if st["outline"] else ["製作簡報", "整理資料", "上台報告"]
     order = members[:]
     if lottery:
         random.shuffle(order)
     pairs = [(order[i % len(order)], t) for i, t in enumerate(tasks)]
     st["assignment"] = pairs
-    return "分工好了：\n" + "\n".join(f"@{n} {t}" for n, t in pairs)
+    st["members"] = members
+    out = "分工好了：\n" + "\n".join(f"@{n} {t}" for n, t in pairs)
+    if not any("報告" in t for _, t in pairs):
+        out += "\n要新增報告人選嗎"
+    return out
 
 def handle(st, name, raw, group_id=None):
     """回傳要回覆的文字，None代表不回。"""
@@ -230,6 +232,16 @@ def handle(st, name, raw, group_id=None):
                 if line.startswith(k + "："):
                     st["polish"][k] = line[len(k) + 1:].strip()
         return out
+    if text in ("新增報告人選", "要新增報告人選"):
+        members = st.get("members") or []
+        if not members:
+            return "先打「分工」，我才知道群裡有誰"
+        counts = {m: sum(1 for n, _ in st["assignment"] if n == m) for m in members}
+        reporter = min(members, key=lambda m: counts[m])
+        st["assignment"] = st["assignment"] + [(reporter, "上台報告")]
+        return f"報告人選：@{reporter} 上台報告"
+    if text in ("不用新增報告人選", "不用"):
+        return "好，照剛剛的分工定案"
     if text in ("選溫和", "選堅定", "選正式"):
         chosen = (st.get("polish") or {}).get(text[1:])
         return chosen or "先打「潤詞＋句子」，我給三版你再選"
@@ -346,7 +358,9 @@ def webhook():
                 st["msgs"] = st["msgs"][-80:]
         out = handle(st, name, raw, src.get("groupId"))
         if out:
-            opts = ["選溫和", "選堅定", "選正式"] if out.startswith("溫和：") else None
+            opts = (["選溫和", "選堅定", "選正式"] if out.startswith("溫和：")
+                    else ["新增報告人選", "不用新增報告人選"] if out.endswith("要新增報告人選嗎")
+                    else None)
             reply(ev.get("replyToken"), out, opts)
     return "OK"
 
