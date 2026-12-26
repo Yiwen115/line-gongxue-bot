@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v9-20261226"
+VERSION = "simple-v10-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -155,7 +155,7 @@ def do_outline(st):
 def do_assign(st, lottery):
     members = []
     for n, _ in st["msgs"]:
-        if n not in members and n != "成員":
+        if n not in members and n not in ("成員", "圖片"):
             members.append(n)
     if not members:
         return "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
