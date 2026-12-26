@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v18-20261226"
+VERSION = "simple-v19-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -254,11 +254,18 @@ def handle(st, name, raw, group_id=None):
     if text in ("我的工作", "我負責什麼"):
         mine = [t for n, t in st["assignment"] if n == name]
         return f"@{name} 你負責：{'、'.join(mine)}" if mine else "還沒分工，打「分工」我直接分"
+    if text in ("關閉AI問答", "結束AI問答", "討論模式"):
+        st["qa"] = False
+        return "好，回到討論模式，我安靜記錄"
     if re.match(r"(?i)^(ai問答|問答)", text):
+        st["qa"] = True
         q = re.sub(r"(?i)^(ai問答|問答)", "", text).strip(" ：:")
         if not q:
-            return "你想問什麼，打「AI問答＋你的問題」，例如AI問答 ADHD是什麼"
+            return "好，AI問答開了，直接打問題就好，不用每句加AI問答，打「關閉AI問答」就回討論模式"
         return gemini(f"用繁體中文回答，條理清楚但簡潔，不要重述背景：{q}", 900) \
+            or "我現在連不上AI，稍後再問一次"
+    if st.get("qa") and text:
+        return gemini(f"用繁體中文回答，條理清楚但簡潔，不要重述背景：{text}", 900) \
             or "我現在連不上AI，稍後再問一次"
     if mentioned:
         if text in ("可以", "好", "同意", "確認", "1", "不行", "不要", "修改"):
