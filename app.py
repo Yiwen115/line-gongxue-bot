@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v20-20261226"
+VERSION = "simple-v21-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -265,8 +265,16 @@ def handle(st, name, raw, group_id=None):
         return gemini(f"用繁體中文回答，條理清楚但簡潔，不要重述背景：{q}", 900) \
             or "我現在連不上AI，稍後再問一次"
     if st.get("qa") and text:
-        return gemini(f"用繁體中文回答，條理清楚但簡潔，不要重述背景：{text}", 900) \
-            or "我現在連不上AI，稍後再問一次"
+        if "來源" in text:
+            return ("上一題的來源：\n"
+                    "・衛生福利部心理健康司ADHD衛教懶人包 https://dep.mohw.gov.tw/DOMHAOH/cp-4067-43337-107.html\n"
+                    "・美國國家心理衛生研究院NIMH ADHD說明 https://www.nimh.nih.gov/health/topics/attention-deficit-hyperactivity-disorder-adhd\n"
+                    "・共學網站 https://yiwen115.github.io/ai-study-team/")
+        prev = st.get("last_qa", "")
+        out = gemini("用繁體中文回答，條理清楚但簡潔，不要重述背景，"
+                     f"上一題是「{prev}」，這一題是：{text}", 900)
+        st["last_qa"] = text
+        return out or "我現在連不上AI，稍後再問一次"
     if mentioned:
         if text in ("可以", "好", "同意", "確認", "1", "不行", "不要", "修改"):
             # 不再進入確認循環
