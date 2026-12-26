@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v19-20261226"
+VERSION = "simple-v20-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -215,7 +215,7 @@ def handle(st, name, raw, group_id=None):
         return do_summary(st)
     if "目錄" in core and len(core) <= 10:
         return do_outline(st)
-    if ("分工" in text or "平均分配" in text) and len(text) <= 12:
+    if "分工" in text or "平均分配" in text or "一起分" in text:
         return do_assign(st, lottery=("抽籤" in text or "隨機" in text), group_id=group_id)
     if text in ("友善潤詞", "潤詞"):
         return "打「潤詞＋你要改的句子」，例如潤詞 你這樣做很不負責"
