@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v15-20261226"
+VERSION = "simple-v16-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -181,7 +181,9 @@ def do_assign(st, lottery, group_id=None):
             members.append(n)
     if not members:
         return "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
-    tasks = st["outline"] or ["上台報告", "製作簡報", "整理資料"]
+    tasks = list(st["outline"]) if st["outline"] else ["製作簡報", "整理資料"]
+    if not any("報告" in t for t in tasks):
+        tasks = tasks + ["上台報告"]
     order = members[:]
     if lottery:
         random.shuffle(order)
