@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v21-20261226"
+VERSION = "simple-v22-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -206,7 +206,7 @@ def handle(st, name, raw, group_id=None):
     if text in ("安靜", "安靜模式"):
         st["quiet"] = True
         return None  # 完全不回
-    if text in ("使用說明", "說明", "help"):
+    if text in ("使用說明", "操作說明", "說明", "help", "怎麼用"):
         return HELP
     if text in ("認識ADHD", "創作理念", "理念"):
         return WELCOME
