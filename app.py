@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v14-20261226"
+VERSION = "simple-v15-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -182,24 +182,10 @@ def do_assign(st, lottery, group_id=None):
     if not members:
         return "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
     tasks = st["outline"] or ["上台報告", "製作簡報", "整理資料"]
+    order = members[:]
     if lottery:
-        order = members[:]
         random.shuffle(order)
-        pairs = [(order[i % len(order)], t) for i, t in enumerate(tasks)]
-    else:
-        out = gemini(
-            f"成員只有這些：{'、'.join(members)}。工作項目：{'、'.join(tasks)}。"
-            "依下面討論誰提過什麼就分給誰，沒提到的平均分。"
-            "只輸出每行「名字｜工作」，名字照抄，不要其他文字：\n" + discussion_text(st))
-        pairs = []
-        for line in out.splitlines():
-            if "｜" in line or "|" in line:
-                name, task = re.split(r"[｜|]", line, maxsplit=1)
-                name, task = name.strip().lstrip("@"), task.strip()
-                if name in members and task:
-                    pairs.append((name, task))
-        if not pairs:
-            pairs = [(members[i % len(members)], t) for i, t in enumerate(tasks)]
+    pairs = [(order[i % len(order)], t) for i, t in enumerate(tasks)]
     st["assignment"] = pairs
     return "分工好了：\n" + "\n".join(f"@{n} {t}" for n, t in pairs)
 
@@ -225,7 +211,7 @@ def handle(st, name, raw, group_id=None):
         return do_summary(st)
     if "目錄" in core and len(core) <= 10:
         return do_outline(st)
-    if "分工" in text and len(text) <= 12:
+    if ("分工" in text or "平均分配" in text) and len(text) <= 12:
         return do_assign(st, lottery=("抽籤" in text or "隨機" in text), group_id=group_id)
     if text.startswith("潤詞"):
         sentence = text[2:].strip(" ：:")
