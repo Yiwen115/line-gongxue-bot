@@ -1326,3 +1326,86 @@ def install(app, G):
     if old_self9: app.view_functions['selftest_pending'] = selftest_v9
     try: app.add_url_rule('/selftest-pending-v9', endpoint='selftest_pending_v9', view_func=selftest_v9)
     except Exception: pass
+
+# v10: formal concise welcome/help/idea/ADHD copy (2026-12-26)
+_install_prev10 = install
+def install(app, G):
+    _install_prev10(app, G)
+    BANNED = ('不需證明身分', '不貼標籤', '不診斷', '不治療', '陪你們', '能開始的下一步', '討論太散', '分工不清', '任務難開始', '適合所有組員', 'AI只整理與建議', '決定仍由你們共同確認')
+    def sources():
+        found = {}
+        for k in ('_PF_SOURCES', '_PF_ADHD', '_PF_IDEA', '_PF_WELCOME', '_PF_HELP', 'WELCOME', 'HELP', 'ADHD_INFO', 'IDEA'):
+            v = G.get(k)
+            if isinstance(v, str):
+                for u in re.findall(r'https?://[^\s]+', v):
+                    u = u.strip('，。；;\'\")')
+                    if 'mohw.gov.tw' in u: found['衛福部'] = u
+                    elif 'nimh.nih.gov' in u: found['NIMH'] = u
+                    elif 'github.io' in u: found['共學網站'] = u
+        lines = ['來源：']
+        for name in ('衛福部', 'NIMH', '共學網站'):
+            if found.get(name): lines.append('%s：%s' % (name, found[name]))
+        return '\n'.join(lines) if len(lines) > 1 else ''
+    def welcome():
+        return '嗨，我是共學小幫手。\n我可以協助討論統整、報告目錄、智慧分工、任務拆解、進度追蹤、友善潤詞與共同支出記帳。\n討論模式中標記我可直接提問，需要詳細回答時點「開AI問答」，打「使用說明」查看操作方式。\n本系統設計依據ADHD學生在任務啟動、工作記憶與時間管理上可能遇到的困難，適用於小組協作情境。\n' + sources()
+    def help_text():
+        return '使用說明\n1. 討論模式：直接在群組討論，標記我可提問；需要詳細回答時點「開AI問答」。\n2. 討論統整：打「討論統整」整理重點並產生報告目錄。\n3. 智慧分工：確認目錄後選擇按照目錄分、自動抽籤、依討論分或自己指定。\n4. 任務進度：打「任務進度」或「我的工作」查看各組員任務。\n5. 友善潤詞：打「友善潤詞」後輸入句子。\n6. 共同支出記帳：打「記帳」後輸入項目與金額，打「結算」查看分攤。\n' + sources()
+    def idea_text():
+        return '創作理念\n本系統設計依據ADHD學生在任務啟動、工作記憶與時間管理上可能遇到的困難，適用於小組協作情境。\n系統提供討論統整、報告目錄、智慧分工、任務拆解、進度追蹤、友善潤詞與共同支出記帳，協助小組將討論內容整理為可執行的任務。\n' + sources()
+    def adhd_text():
+        return '認識ADHD\nADHD（注意力不足過動症）可能影響注意力、工作記憶、時間管理與任務啟動。\n在小組協作中，明確的目錄、分工與進度追蹤有助於降低任務遺漏與延宕。\n本系統依據上述困難設計討論統整、智慧分工與任務拆解功能。\n' + sources()
+    def strip_banned(txt):
+        out = [ln for ln in str(txt or '').splitlines() if not any(b in ln for b in BANNED)]
+        return re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).strip()
+    def wrap10():
+        if G.get('_v10_wrapped') or not G.get('_v9_wrapped') or 'handle' not in G: return
+        for k in ('WELCOME', '_PF_WELCOME'):
+            if k in G: G[k] = welcome()
+        for k in ('HELP', '_PF_HELP'):
+            if k in G: G[k] = help_text()
+        orig = G['handle']
+        def handle10(text, group=False, sender=None, mentioned=None, *a, **kw):
+            core = re.sub(r'^@?(共學小幫手|小幫手)[\s:：,，]*', '', str(text or '').strip()).strip()
+            kind = None
+            if core in ('使用說明', '說明', 'help', 'HELP', '功能', '操作方式'): kind = help_text
+            elif core in ('認識ADHD', 'ADHD說明', '認識 ADHD', 'ADHD'): kind = adhd_text
+            elif core in ('創作理念', '設計理念', '理念', '關於本系統'): kind = idea_text
+            elif core in ('歡迎', '歡迎訊息', '你好', '嗨', '開始', '自我介紹'): kind = welcome
+            result = orig(text, group, sender, mentioned, *a, **kw)
+            btns = result[1] if isinstance(result, (list, tuple)) and len(result) > 1 else None
+            if kind: return (kind(), btns) if btns else kind()
+            if isinstance(result, (list, tuple)) and result and isinstance(result[0], str) and any(b in result[0] for b in BANNED):
+                return (strip_banned(result[0]),) + tuple(result[1:])
+            if isinstance(result, str) and any(b in result for b in BANNED): return strip_banned(result)
+            return result
+        G['handle'] = handle10; G['_v10_wrapped'] = True; G['_v10_welcome'] = welcome
+    app.before_request(wrap10)
+    old_self10 = app.view_functions.get('selftest_pending')
+    def selftest_v10():
+        checks = {}; details = {}
+        try:
+            old = old_self10(); data = old.get_json() if hasattr(old, 'get_json') else {}
+            if isinstance(data, dict): checks['old_pass'] = bool(data.get('pass'))
+        except Exception as e: checks['old_pass'] = False; details['old_error'] = str(e)
+        prev = G.get('CURRENT')
+        def txt(r): return r[0] if isinstance(r, (list, tuple)) else str(r or '')
+        def run(text):
+            G['CURRENT'] = {'key': '__v10_selftest__', 'name': 'Nzz', 'mentionees': []}
+            return G['handle'](text, True, 'Nzz', True)
+        try:
+            wrap10()
+            for cmd, label in (('歡迎', 'welcome'), ('使用說明', 'help'), ('認識ADHD', 'adhd'), ('創作理念', 'idea')):
+                r = run(cmd); t = txt(r); details[label] = t
+                checks[label + '_no_banned'] = not any(b in t for b in BANNED)
+                checks[label + '_sources'] = all(x in t for x in ('mohw.gov.tw', 'nimh.nih.gov', 'github.io'))
+            w = details.get('welcome', '')
+            checks['welcome_core'] = all(x in w for x in ('討論統整', '報告目錄', '智慧分工', '任務拆解', '進度追蹤', '友善潤詞', '共同支出記帳', '開AI問答', '使用說明', '任務啟動', '工作記憶', '時間管理'))
+            r = run('使用說明')
+            checks['help_buttons'] = isinstance(r, (list, tuple)) and len(r) > 1 and bool(r[1])
+        except Exception:
+            import traceback; checks['v10_exception'] = False; details['error'] = traceback.format_exc()[-2500:]
+        finally: G['CURRENT'] = prev
+        return jsonify({'pass': all(checks.values()) and bool(checks), 'checks': checks, 'details': details})
+    if old_self10: app.view_functions['selftest_pending'] = selftest_v10
+    try: app.add_url_rule('/selftest-pending-v10', endpoint='selftest_pending_v10', view_func=selftest_v10)
+    except Exception: pass
