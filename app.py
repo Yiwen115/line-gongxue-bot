@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v17-20261226"
+VERSION = "simple-v18-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -217,6 +217,8 @@ def handle(st, name, raw, group_id=None):
         return do_outline(st)
     if ("分工" in text or "平均分配" in text) and len(text) <= 12:
         return do_assign(st, lottery=("抽籤" in text or "隨機" in text), group_id=group_id)
+    if text in ("友善潤詞", "潤詞"):
+        return "打「潤詞＋你要改的句子」，例如潤詞 你這樣做很不負責"
     if text.startswith("潤詞"):
         sentence = text[2:].strip(" ：:")
         if not sentence:
@@ -245,13 +247,17 @@ def handle(st, name, raw, group_id=None):
     if text in ("選溫和", "選堅定", "選正式"):
         chosen = (st.get("polish") or {}).get(text[1:])
         return chosen or "先打「潤詞＋句子」，我給三版你再選"
+    if text in ("任務進度", "進度"):
+        if st["assignment"]:
+            return "目前分工：\n" + "\n".join(f"@{n} {t}" for n, t in st["assignment"])
+        return "還沒有分工，打「分工」我直接分好"
     if text in ("我的工作", "我負責什麼"):
         mine = [t for n, t in st["assignment"] if n == name]
         return f"@{name} 你負責：{'、'.join(mine)}" if mine else "還沒分工，打「分工」我直接分"
-    if text.startswith("AI問答") or text.startswith("問答"):
-        q = re.sub(r"^(AI問答|問答)", "", text).strip(" ：:")
+    if re.match(r"(?i)^(ai問答|問答)", text):
+        q = re.sub(r"(?i)^(ai問答|問答)", "", text).strip(" ：:")
         if not q:
-            return "打「AI問答＋你的問題」就好"
+            return "你想問什麼，打「AI問答＋你的問題」，例如AI問答 ADHD是什麼"
         return gemini(f"用繁體中文回答，條理清楚但簡潔，不要重述背景：{q}", 900) \
             or "我現在連不上AI，稍後再問一次"
     if mentioned:
