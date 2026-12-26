@@ -2,18 +2,24 @@
 
 原則：分工直接@負責人定案，不跳確認循環；回覆短；安靜時完全不回不記錄。
 """
-import os, re, json, random
+import os, re, json, random, base64
 import requests
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v1-20261226"
+VERSION = "simple-v3-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
 NAMES = {}
+
+WELCOME = """嗨，我是共學小幫手
+我可以協助討論統整、報告目錄、智慧分工、任務拆解、友善潤詞與AI問答
+本系統設計依據ADHD學生在任務啟動、工作記憶與時間管理上可能遇到的困難，適用於小組協作情境，所有組員都能一起用
+平常我安靜記錄討論，@我或打「使用說明」看操作方式
+來源：衛生福利部心理健康司ADHD衛教懶人包、美國國家心理衛生研究院NIMH ADHD說明、共學網站https://yiwen115.github.io/ai-study-team/"""
 
 HELP = """共學小幫手使用說明
 平常我安靜記錄討論，@我或打指令我才回
@@ -31,6 +37,25 @@ def clean(text):
     lines = [l.rstrip() for l in text.splitlines()
              if not l.strip().startswith("下一步")]
     return "\n".join(lines).strip()[:1900]
+
+def gemini_image(prompt, img_bytes, mime="image/jpeg"):
+    if not GEMINI_KEY or not img_bytes:
+        return ""
+    for model in ("gemini-2.0-flash", "gemini-1.5-flash"):
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                params={"key": GEMINI_KEY},
+                json={"contents": [{"parts": [{"text": prompt},
+                    {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}}]}],
+                      "generationConfig": {"maxOutputTokens": 700, "temperature": 0.3}},
+                timeout=30)
+            if r.ok:
+                parts = r.json()["candidates"][0]["content"]["parts"]
+                return clean("".join(p.get("text", "") for p in parts))
+        except Exception:
+            pass
+    return ""
 
 def gemini(prompt, max_tokens=500):
     if not GEMINI_KEY:
@@ -89,9 +114,13 @@ def discussion_text(st, limit=40):
 def do_summary(st):
     if not st["msgs"]:
         return "這段還沒有討論，先聊幾句再打「統整」就好"
-    out = gemini("把下面群組討論整理成最多5點重點，每點一行、短句，"
-                 "不要背景說明、不要下一步、不要問確認：\n" + discussion_text(st))
-    return out or "討論重點：\n" + "\n".join(f"・{t}" for _, t in st["msgs"][-5:])
+    meaningful = [(n,t) for n,t in st["msgs"] if len(t) >= 6 and "統整" not in t and "目錄" not in t]
+    if not meaningful:
+        return "這段還沒有實質討論內容，先聊報告要做什麼，再打「統整」"
+    out = gemini("把下面群組討論整理成最多5點重點，每點一行、短句，只留跟報告或工作有關的內容，"
+                 "忽略閒聊、表情、玩笑和指令本身，不要背景說明、不要下一步、不要問確認：\n"
+                 + "\n".join(f"{n}：{t}" for n,t in meaningful[-40:]))
+    return out or "討論重點：\n" + "\n".join(f"・{t}" for _, t in meaningful[-5:])
 
 def do_outline(st):
     out = gemini("依下面討論排一份報告目錄，5到7項，每項一行只寫標題，"
@@ -147,9 +176,12 @@ def handle(st, name, raw):
         return None  # 完全不回
     if text in ("使用說明", "說明", "help"):
         return HELP
-    if text in ("統整", "討論統整"):
+    if text in ("認識ADHD", "創作理念", "理念"):
+        return WELCOME
+    core = re.sub(r"[!！?？。．\s]", "", text)
+    if "統整" in core and len(core) <= 10:
         return do_summary(st)
-    if text in ("目錄", "報告目錄", "給我目錄", "給我個目錄"):
+    if "目錄" in core and len(core) <= 10:
         return do_outline(st)
     if "分工" in text and len(text) <= 12:
         return do_assign(st, lottery=("抽籤" in text or "隨機" in text))
@@ -177,7 +209,7 @@ def handle(st, name, raw):
         out = gemini("你是群組共學助手，直接回答當下這句，短、正常，"
                      "不要重述整段背景、不要下一步、不要問確認。"
                      f"\n討論脈絡：\n{ctx}\n{name}說：{text}")
-        return out or "收到，要我統整、排目錄還是分工，打指令就好"
+        return out or "我現在連不上AI，稍後再@我一次"
     return None
 
 @app.get("/")
@@ -194,8 +226,8 @@ def webhook():
         src = ev.get("source", {})
         key = src.get("groupId") or src.get("roomId") or src.get("userId") or "x"
         st = STATE.setdefault(key, {"quiet": False, "msgs": [], "outline": [], "assignment": []})
-        if ev.get("type") == "join":
-            reply(ev.get("replyToken"), "大家好，我是共學小幫手，平常安靜記錄討論，@我或打「使用說明」看我能做什麼")
+        if ev.get("type") in ("join", "follow"):
+            reply(ev.get("replyToken"), WELCOME)
             continue
         if ev.get("type") == "postback":
             data = ev.get("postback", {}).get("data", "")
@@ -206,6 +238,27 @@ def webhook():
             out = handle(st, name, text)
             if out:
                 reply(ev.get("replyToken"), out)
+            continue
+        if ev.get("type") == "message" and ev.get("message", {}).get("type") == "image":
+            if st["quiet"]:
+                continue
+            mid = ev["message"].get("id")
+            img, mime = b"", "image/jpeg"
+            if LINE_TOKEN and mid:
+                try:
+                    r = requests.get(f"https://api-data.line.me/v2/bot/message/{mid}/content",
+                                     headers={"Authorization": f"Bearer {LINE_TOKEN}"}, timeout=15)
+                    if r.ok:
+                        img, mime = r.content, r.headers.get("Content-Type", mime)
+                except Exception:
+                    pass
+            out = gemini_image("看這張圖片，用繁體中文統整裡面的文字內容，條列重點，短句，不要說明、不要下一步", img, mime)
+            if out:
+                st["msgs"].append(("圖片", out))
+                st["msgs"] = st["msgs"][-80:]
+                reply(ev.get("replyToken"), "圖片內容統整：\n" + out)
+            else:
+                reply(ev.get("replyToken"), "這張圖我讀不到內容，換一張清楚一點的再傳一次")
             continue
         if ev.get("type") != "message" or ev.get("message", {}).get("type") != "text":
             continue
@@ -218,7 +271,10 @@ def webhook():
             plain = raw.replace("@共學小幫手", "").strip()
             cmds = ("安靜", "安靜模式", "統整", "討論統整", "目錄", "報告目錄",
                     "分工", "智慧分工", "抽籤分工", "使用說明", "我的工作")
-            if plain and plain not in cmds and not plain.startswith(("潤詞", "AI問答")):
+            if (plain and plain not in cmds and len(plain) >= 4
+                    and not plain.startswith(("潤詞", "AI問答"))
+                    and not any(k in plain for k in ("統整", "目錄", "分工", "安靜"))
+                    and "共學小幫手" not in plain):
                 st["msgs"].append((name, plain))
                 st["msgs"] = st["msgs"][-80:]
         out = handle(st, name, raw)
