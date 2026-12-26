@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v13-20261226"
+VERSION = "simple-v14-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -111,7 +111,7 @@ def profile_name(group_id, user_id):
     NAMES[user_id] = name
     return name
 
-def reply(token, text):
+def reply(token, text, options=None):
     text = clean(text)
     if not text:
         return
@@ -123,7 +123,10 @@ def reply(token, text):
                       headers={"Authorization": f"Bearer {LINE_TOKEN}",
                                "Content-Type": "application/json"},
                       json={"replyToken": token,
-                            "messages": [{"type": "text", "text": text}]},
+                            "messages": [dict({"type": "text", "text": text},
+                                **({"quickReply": {"items": [
+                                    {"type": "action", "action": {"type": "message", "label": o, "text": o}}
+                                    for o in options]}} if options else {}))]},
                       timeout=10)
     except Exception:
         pass
@@ -232,7 +235,16 @@ def handle(st, name, raw, group_id=None):
                      "改寫後仍是使用者對別人說的話，保留原意與說話者立場，不要變成回覆使用者、不要教訓使用者、不要用您的言論這種說法，"
                      "改成三版，每版一行，格式「溫和：…」「堅定：…」「正式：…」，不要句號，不要其他說明，"
                      f"原句：{sentence}")
-        return out or f"溫和：{sentence}\n堅定：{sentence}\n正式：{sentence}"
+        out = out or f"溫和：{sentence}\n堅定：{sentence}\n正式：{sentence}"
+        st["polish"] = {}
+        for line in out.splitlines():
+            for k in ("溫和", "堅定", "正式"):
+                if line.startswith(k + "："):
+                    st["polish"][k] = line[len(k) + 1:].strip()
+        return out
+    if text in ("選溫和", "選堅定", "選正式"):
+        chosen = (st.get("polish") or {}).get(text[1:])
+        return chosen or "先打「潤詞＋句子」，我給三版你再選"
     if text in ("我的工作", "我負責什麼"):
         mine = [t for n, t in st["assignment"] if n == name]
         return f"@{name} 你負責：{'、'.join(mine)}" if mine else "還沒分工，打「分工」我直接分"
@@ -346,7 +358,8 @@ def webhook():
                 st["msgs"] = st["msgs"][-80:]
         out = handle(st, name, raw, src.get("groupId"))
         if out:
-            reply(ev.get("replyToken"), out)
+            opts = ["選溫和", "選堅定", "選正式"] if out.startswith("溫和：") else None
+            reply(ev.get("replyToken"), out, opts)
     return "OK"
 
 if __name__ == "__main__":
