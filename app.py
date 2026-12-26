@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v7-20261226"
+VERSION = "simple-v8-20261226"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -39,6 +39,19 @@ def clean(text):
              if not l.strip().startswith("下一步")]
     return "\n".join(lines).strip()[:1900]
 
+def parse_gemini(r):
+    try:
+        data = r.json()
+        cands = data.get("candidates") or []
+        if not cands:
+            globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | empty {str(data)[:200]}")[-900:]
+            return ""
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        return clean("".join(p.get("text", "") for p in parts if isinstance(p, dict)))
+    except Exception as e:
+        globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | parse {e} {r.text[:160]}")[-900:]
+        return ""
+
 def gemini_image(prompt, img_bytes, mime="image/jpeg"):
     if not GEMINI_KEY or not img_bytes:
         return ""
@@ -50,10 +63,12 @@ def gemini_image(prompt, img_bytes, mime="image/jpeg"):
                 json={"contents": [{"parts": [{"text": prompt},
                     {"inline_data": {"mime_type": mime, "data": base64.b64encode(img_bytes).decode()}}]}],
                       "generationConfig": {"maxOutputTokens": 700, "temperature": 0.3}},
-                timeout=30)
+                timeout=25)
             if r.ok:
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                return clean("".join(p.get("text", "") for p in parts))
+                out = parse_gemini(r)
+                if out:
+                    return out
+                continue
             globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | image {model} {r.status_code} {r.text[:160]}")[-900:]
         except Exception as e:
             globals()["LAST_ERR"] = f"image {model} {e}"
@@ -69,10 +84,12 @@ def gemini(prompt, max_tokens=500):
                 params={"key": GEMINI_KEY},
                 json={"contents": [{"parts": [{"text": prompt}]}],
                       "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4}},
-                timeout=25)
+                timeout=20)
             if r.ok:
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                return clean("".join(p.get("text", "") for p in parts))
+                out = parse_gemini(r)
+                if out:
+                    return out
+                continue
             globals()["LAST_ERR"] = (globals().get("LAST_ERR","") + f" | text {model} {r.status_code} {r.text[:160]}")[-900:]
         except Exception as e:
             globals()["LAST_ERR"] = f"text {model} {e}"
