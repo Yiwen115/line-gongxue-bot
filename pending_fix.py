@@ -795,3 +795,341 @@ def install(app,G):
     return r
    G['handle']=h7;G['_v2_wrapped7']=True
  app.before_request(_wrap7)
+
+# v8 roster awaiting topic fix
+_install_prev8 = install
+def install(app, G):
+    _install_prev8(app, G)
+    import os as _os
+    ADMIN = ('參賽資格', '初賽時程', '評分標準', '獎項設定', '繳交重點')
+    MODES = {'按照目錄分': 'outline', '分工抽籤': 'lottery', '自動抽籤': 'lottery', '抽籤分工': 'lottery', '重新抽籤': 'lottery', '依討論分工': 'outline', '依討論內容分': 'outline'}
+    CANCEL_B = [('取消分工', '取消分工')]
+    ASSIGN_B = [('確認分工', '確認分工'), ('修改分工', '修改分工')]
+    LOTTERY_B = [('確認分工', '確認分工'), ('重新抽籤', '分工抽籤'), ('修改分工', '修改分工')]
+    OUTLINE_B = [('確認目錄', '確認目錄'), ('修改目錄', '修改目錄')]
+    def ctx(key):
+        return G['_sm_ensure'](key)
+    def save(st):
+        for fn in ('_sm_save_state', '_save_state'):
+            try:
+                f = G.get(fn)
+                if f:
+                    f(st) if fn == '_sm_save_state' else f()
+            except Exception:
+                pass
+    def clean_core(text):
+        t = str(text or '').strip()
+        return re.sub(r'^@?(共學小幫手|小幫手)[\s:：,，]*', '', t).strip()
+    def members(proj):
+        out = []
+        for m in proj.get('members') or []:
+            n = m.get('name') if isinstance(m, dict) else m
+            n = str(n or '').strip().lstrip('@')
+            if n and n not in BOT_NAMES and n not in out:
+                out.append(n)
+            if isinstance(m, dict) and n and (m.get('user_id') or m.get('userId')):
+                proj.setdefault('member_ids', {})[n] = m.get('user_id') or m.get('userId')
+        proj['members'] = out
+        return out
+    def add_member(proj, name, user_id=None, role=None, confirmed=None):
+        name = str(name or '').strip().strip('，。,；;、：:').lstrip('@')
+        if not name or name in BOT_NAMES or name in ('我', '你', '使用者', '待確認') or len(name) > 30:
+            return None
+        ms = members(proj)
+        canon = next((m for m in ms if m.lower() == name.lower()), name)
+        if canon not in ms:
+            ms.append(canon); proj['members'] = ms
+        if user_id:
+            proj.setdefault('member_ids', {})[canon] = user_id
+        if role:
+            proj.setdefault('member_roles', {})[canon] = role
+        unc = proj.setdefault('member_unconfirmed', [])
+        if confirmed is True or user_id:
+            if canon in unc: unc.remove(canon)
+        elif confirmed is False and canon not in unc:
+            unc.append(canon)
+        return canon
+    def mentionees_for(text, cur, key):
+        raw = []
+        if isinstance(cur, dict):
+            raw = cur.get('mentionees') or cur.get('mention') or []
+            if isinstance(raw, dict): raw = raw.get('mentionees') or []
+        if not raw:
+            for ev in reversed(G.get('_v8_mentionees') or []):
+                if ev.get('text') == text or (key and key in ev.get('ids', [])):
+                    raw = ev.get('mentionees') or []; break
+        out = []
+        for m in raw or []:
+            if not isinstance(m, dict) or m.get('isSelf'):
+                continue
+            name = m.get('name') or ''
+            if not name and m.get('index') is not None and m.get('length'):
+                name = str(text or '')[int(m['index']):int(m['index']) + int(m['length'])].lstrip('@').strip()
+            if name and name not in BOT_NAMES:
+                out.append({'name': name, 'user_id': m.get('userId') or m.get('user_id')})
+        return out
+    def blob(proj):
+        parts = []
+        for k in ('v8_discussion', 'topic', 'history', 'log', 'discussion', 'messages', 'memory', 'ai_memory'):
+            v = proj.get(k)
+            if v: parts.append(str(v))
+        return '\n'.join(parts)
+    def admin_explicit(core):
+        return any(a in core for a in ADMIN) and any(k in core for k in ('整理', '統整', '目錄', '列出', '說明'))
+    def topic_outline(proj, core=''):
+        b = blob(proj) + '\n' + core
+        if admin_explicit(core):
+            return ['參賽資格與團隊成員', '初賽時程與繳交重點', '評分標準與獎項設定']
+        if 'ADHD' in b.upper() or '執行功能' in b:
+            return ['ADHD 執行功能卡點', 'LINE 討論統整與目錄', '智慧分工與第一個小步驟', '驗證與限制']
+        topic = str(proj.get('topic') or '').strip()
+        if topic and not any(a in topic for a in ADMIN):
+            return [topic + '的背景與卡點', '討論統整與目錄', '智慧分工與第一個小步驟', '驗證與限制']
+        return ['問題背景與卡點', '討論重點統整', '智慧分工與第一個小步驟', '驗證與限制']
+    def outline_items(proj):
+        items = []
+        for ln in str(proj.get('outline') or '').splitlines():
+            s = re.sub(r'^[\s\-•*]*(?:\d+[.、)]\s*)?', '', ln).strip()
+            s = re.sub(r'^(目錄|大綱|主題)[:：]\s*', '', s)
+            if s and s not in ('目錄', '大綱') and '待確認' not in s:
+                items.append(s)
+        return items
+    def ensure_outline(proj, core=''):
+        items = outline_items(proj)
+        contaminated = any(any(a in it for a in ADMIN) for it in items)
+        if not items or (contaminated and not admin_explicit(core)):
+            items = topic_outline(proj, core)
+            proj['outline'] = '\n'.join('%d. %s' % (i + 1, x) for i, x in enumerate(items))
+        return items
+    def display_name(proj, name):
+        return name + '（待確認）' if name in (proj.get('member_unconfirmed') or []) and not (proj.get('member_ids') or {}).get(name) else name
+    def do_assign(st, proj, mode):
+        items = ensure_outline(proj); ms = members(proj); seq = items[:]
+        if mode == 'lottery': _random.shuffle(seq)
+        assigned = [(ms[i % len(ms)], it) for i, it in enumerate(seq)]
+        proj['assignments'] = '\n'.join('%s：%s' % (n, t) for n, t in assigned)
+        proj['pending_assignment'] = True; proj['confirmed'] = False; proj['pending_action'] = ''
+        dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
+        dx.update({'items': [[n, t] for n, t in assigned], 'awaiting': 'confirm', 'confirmed': False})
+        proj['dx2'] = dx; save(st)
+        head = '抽籤結果（待確認）：' if mode == 'lottery' else '按照目錄分的分工（待確認）：'
+        lines = ['@%s：%s' % (display_name(proj, n), t) for n, t in assigned]
+        unc = [n for n in ms if n in (proj.get('member_unconfirmed') or []) and not (proj.get('member_ids') or {}).get(n)]
+        note = ('\n' + '、'.join(unc) + ' 尚未在群組講話，先列入分工並標待確認；對方講一句話或被正確標記後就能真標記。') if unc else ''
+        return head + '\n' + '\n'.join(lines) + note + '\n點下方按鈕就好', (LOTTERY_B if mode == 'lottery' else ASSIGN_B)
+    def ask_members(st, proj, mode, prefix=''):
+        proj['pending_action'] = 'awaiting_members'; proj['v8_pending_mode'] = mode; save(st)
+        known = '、'.join(members(proj)) or '你'
+        mode_txt = '抽籤' if mode == 'lottery' else '按照目錄分'
+        txt = (prefix + '\n' if prefix else '') + '好，先用「%s」。目前名單只有 %s，還差一位一起分。\n直接打名字，例如 MILLI，或請對方在群組講一句；打了我就立刻繼續分，不會再重問方式。' % (mode_txt, known)
+        return txt, CANCEL_B
+    def parse_names(core, ments):
+        out = [(m['name'], m.get('user_id')) for m in ments]
+        for n in re.findall(r'@([A-Za-z0-9_\-\u4e00-\u9fff]+)', core):
+            if n not in BOT_NAMES and all(n.lower() != x[0].lower() for x in out): out.append((n, None))
+        if out: return out
+        s = re.sub(r'^(還有|另外|加入|加上|跟|和|與)\s*', '', core.strip())
+        s = re.sub(r'[啊呀喔哦啦呢。！!？?\s]+$', '', s)
+        s = re.sub(r'(一起分|一起|加入|分工)$', '', s).strip()
+        parts = [p.strip().lstrip('@') for p in re.split(r'[、,，/]|\s+(?:和|與|跟)\s+|\s+', s) if p.strip()]
+        bad = ('趕快分', '分工', '抽籤', '目錄', '確認', '取消', '為什麼', '怎麼', '什麼', '負責')
+        if parts and len(parts) <= 4 and all(1 <= len(p) <= 30 and not any(b in p for b in bad) for p in parts):
+            return [(p, None) for p in parts]
+        return []
+    def roster_parse(core, ments):
+        if not re.search(r'團隊人數|隊長|隊員|組員|成員名單|團隊成員|名單是|我們有', core): return []
+        uid_by_name = {m['name'].lower(): m.get('user_id') for m in ments}; out = []
+        for role, name in re.findall(r'(隊長|隊員|組員|成員)\s*[:：]?\s*@?([A-Za-z0-9_\-\u4e00-\u9fff]+)', core):
+            if name not in BOT_NAMES and name != '人數': out.append((name, uid_by_name.get(name.lower()), role))
+        for m in ments:
+            if all(m['name'].lower() != x[0].lower() for x in out): out.append((m['name'], m.get('user_id'), None))
+        if not out:
+            for n in re.findall(r'@([A-Za-z0-9_\-\u4e00-\u9fff]+)', core):
+                if n not in BOT_NAMES: out.append((n, uid_by_name.get(n.lower()), None))
+        return out
+    def summary_reply(st, proj, core):
+        items = topic_outline(proj, core)
+        proj['outline'] = '\n'.join('%d. %s' % (i + 1, x) for i, x in enumerate(items))
+        proj['pending_outline'] = True; proj['outline_confirmed'] = False
+        b = blob(proj); ms = members(proj)
+        if 'ADHD' in b.upper() or 'ADHD' in core.upper():
+            points = ['題材聚焦 ADHD 的執行功能卡點，目標是把卡住的任務拆成能開始的第一小步。', '主要實驗是串接 LINE 機器人，在群組裡統整討論、產生目錄並智慧分工。', '需要準備繳交資料，並驗證分工結果與限制。']
+            nxt = '下一步：先確認下面目錄；確認後我直接用%s分工，第一小步是把一個 ADHD 卡點例子寫成一句話。' % (('、'.join(ms)) if len(ms) >= 2 else '目前名單')
+        elif admin_explicit(core):
+            points = ['這次整理的是競賽行政規則：參賽資格、時程、繳交重點與評分獎項。']
+            nxt = '下一步：確認目錄後，逐項核對資格、截止時間與繳交格式。'
+        else:
+            points = [x for x in (proj.get('v8_discussion') or []) if x][-3:] or ['目前討論主題已記錄，目錄依討論內容整理，不混入競賽行政規則。']
+            nxt = '下一步：先確認下面目錄；確認後選按照目錄分或自動抽籤，我就直接分工。'
+        lines = ['討論統整：'] + ['- ' + p for p in points] + ['', '報告目錄：'] + ['%d. %s' % (i + 1, x) for i, x in enumerate(items)]
+        unc = [n for n in ms if n in (proj.get('member_unconfirmed') or []) and not (proj.get('member_ids') or {}).get(n)]
+        if unc: lines += ['', '待確認：' + '、'.join(unc) + ' 尚未在群組講話，分工時會先列入並標待確認。']
+        lines += ['', nxt, '點下方按鈕就好']; save(st)
+        return '\n'.join(lines), OUTLINE_B
+    def post_fix(result, proj, core):
+        if result is None: return None
+        if isinstance(result, (list, tuple)) and result and isinstance(result[0], str): txt, rest = result[0], tuple(result[1:])
+        elif isinstance(result, str): txt, rest = result, ()
+        else: return result
+        if any(a in txt for a in ADMIN) and not admin_explicit(core) and ('目錄' in txt or '統整' in txt):
+            items = ensure_outline(proj, core)
+            kept = [ln for ln in txt.splitlines() if not any(a in ln for a in ADMIN)]
+            txt = '\n'.join(kept).strip() + '\n報告目錄：\n' + '\n'.join('%d. %s' % (i + 1, x) for i, x in enumerate(items))
+        txt = re.sub(r'(?m)^.*下一步[:：]\s*確認下一步.*$', '下一步：確認目錄後直接選分工方式，我就用目前名單分工。', txt)
+        txt = re.sub(r'(?m)^.*待確認[:：]\s*(目前沒有|無|沒有)。?\s*$', '', txt)
+        txt = re.sub(r'\n{3,}', '\n\n', txt.replace('自己指定', '直接打名字')).strip()
+        return (txt,) + rest if rest else txt
+    def capture():
+        try:
+            from flask import request as _req
+            data = _req.get_json(silent=True) or {}
+            for ev in data.get('events') or []:
+                msg = ev.get('message') or {}; src = ev.get('source') or {}
+                ments = ((msg.get('mention') or {}).get('mentionees') or [])
+                if ments:
+                    G.setdefault('_v8_mentionees', []).append({'text': msg.get('text') or '', 'ids': [src.get('groupId'), src.get('roomId'), src.get('userId')], 'mentionees': ments})
+                    G['_v8_mentionees'] = G['_v8_mentionees'][-20:]
+        except Exception: pass
+    app.before_request(capture)
+    def wrap8():
+        if G.get('_v8_wrapped') or not G.get('_v2_wrapped7') or 'handle' not in G: return
+        orig = G['handle']
+        def handle8(text, group=False, sender=None, mentioned=None, *a, **kw):
+            cur = G.get('CURRENT') or {}; key = cur.get('key') or 'default'
+            sender_name = str(sender or cur.get('name') or '').strip()
+            try: st, proj = ctx(key)
+            except Exception: return orig(text, group, sender, mentioned, *a, **kw)
+            core = clean_core(text); ments = mentionees_for(text, cur, key)
+            if sender_name and sender_name != '使用者':
+                add_member(proj, sender_name, cur.get('user_id') or cur.get('userId'), confirmed=True)
+            for m in ments:
+                add_member(proj, m['name'], m.get('user_id'), confirmed=True if m.get('user_id') else None)
+            if core and core not in MODES and len(core) >= 4 and not re.match(r'^(確認|修改|取消|分工|討論統整|趕快分|記帳|結算)', core):
+                disc = proj.setdefault('v8_discussion', [])
+                if core not in disc: disc.append(core); proj['v8_discussion'] = disc[-30:]
+            roster = roster_parse(core, ments)
+            if roster:
+                names = []
+                for name, uid, role in roster:
+                    canon = add_member(proj, name, uid, role=role, confirmed=True if uid else (True if name == sender_name else False))
+                    if canon and canon not in names: names.append(canon)
+                save(st)
+                if core not in MODES and '按照目錄分' not in core and '抽籤' not in core:
+                    roles = proj.get('member_roles') or {}
+                    desc = '、'.join(('%s %s' % (roles[n], n)) if roles.get(n) else n for n in names)
+                    return '記下了，團隊名單是：%s。之後分工會直接用這份名單，不再問還有誰。' % desc, [('討論統整', '討論統整'), ('智慧分工', '分工')]
+            awaiting = proj.get('pending_action') == 'awaiting_members'
+            mode = proj.get('v8_pending_mode') or 'outline'
+            if awaiting and core in ('取消分工', '取消'):
+                proj['pending_action'] = ''; proj['v8_pending_mode'] = ''; save(st)
+                return '好，已取消這次分工，名單和目錄都保留。想再分時打「分工」就好。', [('智慧分工', '分工'), ('討論統整', '討論統整')]
+            if core in MODES:
+                new_mode = MODES[core]
+                if len(members(proj)) >= 2: return do_assign(st, proj, new_mode)
+                if awaiting and new_mode != mode:
+                    return ask_members(st, proj, new_mode, '好，改用抽籤繼續，不重問方式。' if new_mode == 'lottery' else '好，改用按照目錄分繼續。')
+                return ask_members(st, proj, new_mode)
+            if core in ('趕快分', '快分', '直接分', '趕快分工'):
+                if len(members(proj)) >= 2: return do_assign(st, proj, mode if awaiting else 'outline')
+                if awaiting:
+                    return '好，我就用剛選的方式繼續，不重複問方式。還差一位名字：直接打名字，例如 MILLI，或請對方在群組講一句，我收到就立刻分。', CANCEL_B
+                return ask_members(st, proj, 'outline', '好，馬上分。')
+            if awaiting:
+                added = []
+                for name, uid in parse_names(core, ments):
+                    canon = add_member(proj, name, uid, confirmed=True if uid else False)
+                    if canon and canon not in added: added.append(canon)
+                if added and len(members(proj)) >= 2: return do_assign(st, proj, mode)
+                if added:
+                    save(st); return '已加入 %s。還差一位：直接打名字，例如 MILLI，或請對方在群組講一句。' % '、'.join(added), CANCEL_B
+                return '我還沒收到名字。直接打名字，例如 MILLI，或請對方在群組講一句；也可以打「趕快分」讓我用剛選的方式繼續等這一位。', CANCEL_B
+            if re.search(r'討論統整|統整討論|整理討論|產生目錄|報告目錄|^目錄$', core):
+                return summary_reply(st, proj, core)
+            if core == '確認目錄': ensure_outline(proj, core); save(st)
+            return post_fix(orig(text, group, sender, mentioned, *a, **kw), proj, core)
+        G['handle'] = handle8
+        if '_send_result' in G and not G.get('_v8_send_wrapped'):
+            osend = G['_send_result']; G['_v8_send_wrapped'] = True
+            def send8(*a, **kw):
+                try:
+                    out = a[-1] if a else kw.get('out')
+                    txt = out[0] if isinstance(out, (list, tuple)) and out else (out if isinstance(out, str) else '')
+                    btns = out[1] if isinstance(out, (list, tuple)) and len(out) > 1 else []
+                    cur = G.get('CURRENT') or {}; st, proj = ctx(cur.get('key') or 'default')
+                    subs = {}; new_txt = str(txt or '')
+                    for name, uid in (proj.get('member_ids') or {}).items():
+                        if uid and ('@' + name) in new_txt:
+                            new_txt = new_txt.replace('@' + name, '{' + name + '}', 1)
+                            subs[name] = {'type': 'mention', 'mentionee': {'type': 'user', 'userId': uid}}
+                    if subs:
+                        reply_token = next((x for x in a if isinstance(x, str) and len(x) > 10 and not x.startswith('http')), None) or kw.get('reply_token') or kw.get('replyToken')
+                        token = next((str(G.get(k) or _os.environ.get(k) or '') for k in ('TOKEN', 'LINE_TOKEN', 'CHANNEL_ACCESS_TOKEN', 'LINE_CHANNEL_ACCESS_TOKEN') if G.get(k) or _os.environ.get(k)), '')
+                        if reply_token and token:
+                            msgs = [{'type': 'text', 'text': new_txt[:4900], 'substitution': subs}]
+                            if btns: msgs.append(_v2_flex(new_txt, btns))
+                            resp = requests.post('https://api.line.me/v2/bot/message/reply', headers={'Authorization': 'Bearer ' + token}, json={'replyToken': reply_token, 'messages': msgs}, timeout=10)
+                            if resp.status_code == 200: return None
+                except Exception: pass
+                return osend(*a, **kw)
+            G['_send_result'] = send8
+        G['_v8_wrapped'] = True
+    app.before_request(wrap8)
+    old_self = app.view_functions.get('selftest_pending')
+    def selftest_v8():
+        checks = {}; details = {}
+        try:
+            old = old_self(); data = old.get_json() if hasattr(old, 'get_json') else {}
+            if isinstance(data, dict): checks['old_pass'] = bool(data.get('pass')); details['old_checks'] = data.get('checks')
+        except Exception as e: checks['old_pass'] = False; details['old_error'] = str(e)
+        key = '__v8_selftest__'; prev = G.get('CURRENT')
+        def txt(r): return r[0] if isinstance(r, (list, tuple)) else str(r or '')
+        def btn(r): return [b[0] for b in r[1]] if isinstance(r, (list, tuple)) and len(r) > 1 else []
+        def run(text, ments=None, mentioned=True):
+            G['CURRENT'] = {'key': key, 'name': 'Nzz', 'mentionees': ments or []}
+            return G['handle'](text, True, 'Nzz', mentioned)
+        def reset(mems, outline):
+            st, proj = ctx(key); proj.clear()
+            proj.update({'members': mems, 'member_ids': {}, 'member_unconfirmed': [], 'outline': outline, 'topic': 'ADHD LINE', 'v8_discussion': [], 'pending_action': '', 'assignments': ''})
+            save(st); return proj
+        try:
+            wrap8()
+            reset([], '1. 參賽資格與團隊成員\n2. 初賽時程與繳交重點\n3. 評分標準與獎項設定')
+            r = run('團隊人數2 隊長 @Nzz 隊員 @MILLI', [{'name': 'Nzz', 'userId': 'U1'}, {'name': 'MILLI', 'userId': 'U2'}])
+            checks['roster_saved'] = 'Nzz' in txt(r) and 'MILLI' in txt(r)
+            run('我們要準備繳交資料，題材是ADHD，主要實驗是串接LINE機器人', mentioned=False)
+            r = run('討論統整')
+            checks['summary_topic'] = 'ADHD' in txt(r) and 'LINE' in txt(r) and '參賽資格' not in txt(r) and '評分標準' not in txt(r)
+            checks['summary_next_concrete'] = '確認下一步' not in txt(r) and '待確認：目前沒有' not in txt(r) and '第一小步' in txt(r)
+            checks['outline_topic'] = 'ADHD 執行功能卡點' in txt(r) and '智慧分工與第一個小步驟' in txt(r)
+            r = run('確認目錄'); checks['confirm_outline_method'] = '按照目錄分' in btn(r)
+            r = run('按照目錄分')
+            checks['roster_assign_no_missing'] = 'Nzz' in txt(r) and 'MILLI' in txt(r) and '只知道' not in txt(r) and '還有誰' not in txt(r)
+            reset(['Nzz'], '1. ADHD 執行功能卡點\n2. LINE 討論統整與目錄\n3. 智慧分工與第一個小步驟\n4. 驗證與限制')
+            r1 = run('按照目錄分')
+            checks['missing_clear_no_self_button'] = '直接打名字，例如 MILLI' in txt(r1) and '自己指定' not in btn(r1) and '取消分工' in btn(r1)
+            r = run('@MILLI 啊')
+            checks['at_name_assigns'] = 'Nzz' in txt(r) and 'MILLI（待確認）' in txt(r) and '按照目錄分' in txt(r)
+            reset(['Nzz'], '1. ADHD 執行功能卡點\n2. LINE 討論統整與目錄')
+            run('分工抽籤'); r = run('MILLI')
+            checks['lottery_after_name'] = '抽籤結果' in txt(r) and 'Nzz' in txt(r) and 'MILLI' in txt(r)
+            reset(['Nzz'], '1. ADHD 執行功能卡點\n2. LINE 討論統整與目錄')
+            r1 = run('按照目錄分'); r2 = run('趕快分')
+            checks['hurry_not_repeat'] = txt(r1) != txt(r2) and '不重複問' in txt(r2)
+            r = run('MILLI'); checks['hurry_then_name_assigns'] = 'Nzz' in txt(r) and 'MILLI' in txt(r)
+            reset(['Nzz'], '1. ADHD 執行功能卡點\n2. LINE 討論統整與目錄')
+            run('按照目錄分'); r = run('分工抽籤')
+            checks['switch_lottery_while_waiting'] = '改用抽籤' in txt(r)
+            r = run('@MILLI', [{'name': 'MILLI', 'userId': 'U2'}])
+            checks['mention_id_lottery'] = '抽籤結果' in txt(r) and 'MILLI（待確認）' not in txt(r)
+            checks['member_ids_saved'] = bool((ctx(key)[1].get('member_ids') or {}).get('MILLI'))
+        except Exception:
+            import traceback; checks['v8_exception'] = False; details['error'] = traceback.format_exc()[-2500:]
+        finally:
+            try:
+                st, proj = ctx(key); proj.clear(); save(st)
+            except Exception: pass
+            G['CURRENT'] = prev
+        return jsonify({'pass': all(checks.values()) and bool(checks), 'checks': checks, 'details': details})
+    if old_self: app.view_functions['selftest_pending'] = selftest_v8
+    try: app.add_url_rule('/selftest-pending-v8', endpoint='selftest_pending_v8', view_func=selftest_v8)
+    except Exception: pass
