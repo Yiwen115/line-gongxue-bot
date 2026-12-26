@@ -1303,7 +1303,7 @@ def install(app, G):
             from collections import Counter as _C
             cnt = _C()
             for ln in txt(r).splitlines():
-                m = re.match(r'^(Nzz|MILLI)：', ln)
+                m = re.match(r'^@?(Nzz|MILLI)：', ln)
                 if m: cnt[m.group(1)] += 1
             checks['lottery_only_two'] = cnt.get('Nzz') == 2 and cnt.get('MILLI') == 2 and '{' not in txt(r) and '👥' not in txt(r) and '智慧分工、確認後' not in txt(r)
             details['lottery'] = txt(r)
