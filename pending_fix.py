@@ -1157,7 +1157,7 @@ def install(app, G):
         if not re.fullmatch(r'[A-Za-z0-9_\-\u4e00-\u9fff]+', s): return None
         if s in BOT_NAMES or any(b in s for b in BAD_NAME): return None
         return s
-    def ctx9(key):
+    def ctx(key):
         return G['_sm_ensure'](key)
     def save9(st):
         for fn in ('_sm_save_state', '_save_state'):
@@ -1251,7 +1251,7 @@ def install(app, G):
             cur = G.get('CURRENT') or {}; key = cur.get('key') or 'default'
             sender_name = clean_name(sender or cur.get('name')) or ''
             core = re.sub(r'^@?(共學小幫手|小幫手)[\s:：,，]*', '', str(text or '').strip()).strip()
-            try: st, proj = ctx9(key)
+            try: st, proj = ctx(key)
             except Exception: return clean_result(orig(text, group, sender, mentioned, *a, **kw))
             ms, items = sanitize(proj)
             if core in ('任務進度', '進度', '任務狀態', '目前進度'):
@@ -1290,7 +1290,7 @@ def install(app, G):
         fake = '👥智慧分工、確認後我再拆任務；要改直接打修改內容就好。'
         try:
             wrap9()
-            st, proj = ctx9(key); proj.clear()
+            st, proj = ctx(key); proj.clear()
             proj.update({'members': ['Nzz', fake, '{MILLI}'], 'member_ids': {'{MILLI}': 'U2'}, 'member_unconfirmed': [], 'outline': '', 'topic': 'ADHD LINE', 'v8_discussion': [], 'pending_action': '', 'assignments': 'Nzz：舊任務\n' + fake + '：假任務\n{MILLI}：舊任務2', 'dx2': {'items': [['Nzz', '舊任務'], [fake, '假任務'], ['{MILLI}', '舊任務2']]}})
             save9(st)
             run('團隊人數2 隊長 @Nzz 隊員 @MILLI', [{'name': 'Nzz', 'userId': 'U1'}, {'name': 'MILLI', 'userId': 'U2'}])
@@ -1314,12 +1314,12 @@ def install(app, G):
             details['progress'] = txt(r)
             r = run('我的工作')
             checks['my_work'] = 'Nzz 的工作' in txt(r) and '{' not in txt(r)
-            checks['members_only_two'] = sorted(ctx9(key)[1].get('members') or []) == ['MILLI', 'Nzz']
+            checks['members_only_two'] = sorted(ctx(key)[1].get('members') or []) == ['MILLI', 'Nzz']
         except Exception:
             import traceback; checks['v9_exception'] = False; details['error'] = traceback.format_exc()[-2500:]
         finally:
             try:
-                st, proj = ctx9(key); proj.clear(); save9(st)
+                st, proj = ctx(key); proj.clear(); save9(st)
             except Exception: pass
             G['CURRENT'] = prev
         return jsonify({'pass': all(checks.values()) and bool(checks), 'checks': checks, 'details': details})
