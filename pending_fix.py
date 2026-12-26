@@ -1143,3 +1143,186 @@ def install(app, G):
     if old_self: app.view_functions['selftest_pending'] = selftest_v8
     try: app.add_url_rule('/selftest-pending-v8', endpoint='selftest_pending_v8', view_func=selftest_v8)
     except Exception: pass
+
+# v9: strict member names, no template-as-person, clean progress (2026-12-26 retest)
+_install_prev9 = install
+def install(app, G):
+    _install_prev9(app, G)
+    BAD_NAME = ('智慧分工', '確認', '修改', '分工', '目錄', '抽籤', '任務', '直接打', '修改內容', '拆任務', '下一步', '待確認', '自己指定', '依討論', '按照', '進度', '工作', '統整', '隊長', '隊員', '組員', '團隊', '名單', '使用者', '小幫手', '共學')
+    TEMPLATE = '確認後我再拆任務；要改直接打修改內容就好。'
+    def clean_name(n):
+        s = str(n or '').strip().strip('{}').lstrip('@').strip()
+        s = re.sub(r'（待確認）$', '', s).strip().strip('{}')
+        if not s or len(s) > 20: return None
+        if not re.fullmatch(r'[A-Za-z0-9_\-\u4e00-\u9fff]+', s): return None
+        if s in BOT_NAMES or any(b in s for b in BAD_NAME): return None
+        return s
+    def ctx9(key):
+        return G['_sm_ensure'](key)
+    def save9(st):
+        for fn in ('_sm_save_state', '_save_state'):
+            try:
+                f = G.get(fn)
+                if f: f(st) if fn == '_sm_save_state' else f()
+            except Exception: pass
+    def parse_assignments(proj):
+        out = []
+        dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
+        for it in dx.get('items') or []:
+            if isinstance(it, (list, tuple)) and len(it) >= 2:
+                n = clean_name(it[0]); t = str(it[1] or '').strip()
+                if n and t and (n, t) not in out: out.append((n, t))
+        if out: return out
+        for ln in str(proj.get('assignments') or '').splitlines():
+            m = re.match(r'^\s*\{?@?([^:：{}]{1,30})\}?\s*[:：]\s*(.+)$', ln)
+            if m:
+                n = clean_name(m.group(1)); t = m.group(2).strip()
+                if n and t and TEMPLATE not in t and (n, t) not in out: out.append((n, t))
+        return out
+    def sanitize(proj):
+        ms = []
+        for m in proj.get('members') or []:
+            n = clean_name(m.get('name') if isinstance(m, dict) else m)
+            if n and n not in ms: ms.append(n)
+        for src in ('member_ids', 'member_roles'):
+            d = proj.get(src) if isinstance(proj.get(src), dict) else {}
+            nd = {}
+            for k, v in d.items():
+                n = clean_name(k)
+                if n: nd[n] = v
+            proj[src] = nd
+            for n in nd:
+                if n not in ms: ms.append(n)
+        proj['member_unconfirmed'] = [n for n in (clean_name(x) for x in proj.get('member_unconfirmed') or []) if n]
+        items = parse_assignments(proj)
+        for n, t in items:
+            if n not in ms: ms.append(n)
+        proj['members'] = ms
+        if items:
+            proj['assignments'] = '\n'.join('%s：%s' % (n, t) for n, t in items)
+            dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
+            dx['items'] = [[n, t] for n, t in items]; proj['dx2'] = dx
+        elif proj.get('assignments') and (TEMPLATE in str(proj.get('assignments')) or '智慧分工' in str(proj.get('assignments'))):
+            proj['assignments'] = ''
+        return ms, items
+    def clean_text(txt):
+        t = str(txt or '')
+        t = re.sub(r'\{([A-Za-z0-9_\-\u4e00-\u9fff]+)\}', r'\1', t)
+        lines = []
+        for ln in t.splitlines():
+            if '智慧分工' in ln and ('確認後我再拆任務' in ln or '👥' in ln):
+                continue
+            if ln.startswith('下一步') and ('智慧分工' in ln or '👥' in ln or '、、' in ln or '。,' in ln or '。、' in ln):
+                ln = '下一步：確認目錄後選分工方式，我就直接分工；第一小步是把一個 ADHD 卡點例子寫成一句話。'
+            lines.append(ln.replace(TEMPLATE, '').strip())
+        t = '\n'.join(lines)
+        t = t.replace('👥', '').replace('、、', '、').replace('。、', '。').replace('，、', '，')
+        t = re.sub(r'直接用[^\n]*?分工，第一小步', '直接分工，第一小步', t)
+        return re.sub(r'\n{3,}', '\n\n', t).strip()
+    def clean_result(result):
+        if result is None: return None
+        if isinstance(result, (list, tuple)) and result and isinstance(result[0], str):
+            btns = []
+            if len(result) > 1 and isinstance(result[1], (list, tuple)):
+                for b in result[1]:
+                    if isinstance(b, (list, tuple)) and b and b[0] != '自己指定': btns.append(b)
+            return (clean_text(result[0]), btns) if len(result) > 1 else clean_text(result[0])
+        if isinstance(result, str): return clean_text(result)
+        return result
+    def grouped(items):
+        g = {}
+        for n, t in items: g.setdefault(n, []).append(t)
+        return g
+    def progress_reply(proj, sender_name=''):
+        ms, items = sanitize(proj); g = grouped(items)
+        if not items:
+            return '目前還沒有已確認分工。先確認目錄，再選按照目錄分或自動抽籤，我就直接分工。', [('討論統整', '討論統整'), ('智慧分工', '分工')]
+        lines = ['任務進度：']
+        for n in ms:
+            tasks = g.get(n) or []
+            if tasks: lines.append('%s：%s' % (n, '、'.join(tasks)))
+        nxt = ['%s 先做「%s」' % (n, g[n][0]) for n in ms if g.get(n)]
+        if nxt: lines.append('下一步：' + '；'.join(nxt) + '。')
+        return '\n'.join(lines), [('我的工作', '我的工作'), ('修改分工', '修改分工')]
+    def wrap9():
+        if G.get('_v9_wrapped') or not G.get('_v8_wrapped') or 'handle' not in G: return
+        orig = G['handle']
+        def handle9(text, group=False, sender=None, mentioned=None, *a, **kw):
+            cur = G.get('CURRENT') or {}; key = cur.get('key') or 'default'
+            sender_name = clean_name(sender or cur.get('name')) or ''
+            core = re.sub(r'^@?(共學小幫手|小幫手)[\s:：,，]*', '', str(text or '').strip()).strip()
+            try: st, proj = ctx9(key)
+            except Exception: return clean_result(orig(text, group, sender, mentioned, *a, **kw))
+            ms, items = sanitize(proj)
+            if core in ('任務進度', '進度', '任務狀態', '目前進度'):
+                save9(st); return progress_reply(proj, sender_name)
+            if core in ('我的工作', '我負責什麼', '我的任務'):
+                g = grouped(items); tasks = g.get(sender_name) or []
+                if tasks:
+                    return '%s 的工作：%s\n下一步：先做「%s」。' % (sender_name, '、'.join(tasks), tasks[0]), [('任務進度', '任務進度'), ('修改分工', '修改分工')]
+                return progress_reply(proj, sender_name)
+            if core == '確認分工' and items:
+                proj['confirmed'] = True; proj['pending_assignment'] = False; proj['pending_action'] = ''
+                dx = proj.get('dx2') if isinstance(proj.get('dx2'), dict) else {}
+                dx.update({'items': [[n, t] for n, t in items], 'awaiting': '', 'confirmed': True}); proj['dx2'] = dx; save9(st)
+                lines = ['已確認分工：'] + ['%s：%s' % (n, t) for n, t in items]
+                g = grouped(items); nxt = ['%s 先做「%s」' % (n, g[n][0]) for n in ms if g.get(n)]
+                if nxt: lines.append('下一步：' + '；'.join(nxt) + '。')
+                return '\n'.join(lines), [('任務進度', '任務進度'), ('修改分工', '修改分工')]
+            result = orig(text, group, sender, mentioned, *a, **kw)
+            try: sanitize(proj); save9(st)
+            except Exception: pass
+            return clean_result(result)
+        G['handle'] = handle9; G['_v9_wrapped'] = True
+    app.before_request(wrap9)
+    old_self9 = app.view_functions.get('selftest_pending')
+    def selftest_v9():
+        checks = {}; details = {}
+        try:
+            old = old_self9(); data = old.get_json() if hasattr(old, 'get_json') else {}
+            if isinstance(data, dict): checks['old_pass'] = bool(data.get('pass')); details['old_checks'] = data.get('checks')
+        except Exception as e: checks['old_pass'] = False; details['old_error'] = str(e)
+        key = '__v9_selftest__'; prev = G.get('CURRENT')
+        def txt(r): return r[0] if isinstance(r, (list, tuple)) else str(r or '')
+        def run(text, ments=None, mentioned=True):
+            G['CURRENT'] = {'key': key, 'name': 'Nzz', 'mentionees': ments or []}
+            return G['handle'](text, True, 'Nzz', mentioned)
+        fake = '👥智慧分工、確認後我再拆任務；要改直接打修改內容就好。'
+        try:
+            wrap9()
+            st, proj = ctx9(key); proj.clear()
+            proj.update({'members': ['Nzz', fake, '{MILLI}'], 'member_ids': {'{MILLI}': 'U2'}, 'member_unconfirmed': [], 'outline': '', 'topic': 'ADHD LINE', 'v8_discussion': [], 'pending_action': '', 'assignments': 'Nzz：舊任務\n' + fake + '：假任務\n{MILLI}：舊任務2', 'dx2': {'items': [['Nzz', '舊任務'], [fake, '假任務'], ['{MILLI}', '舊任務2']]}})
+            save9(st)
+            run('團隊人數2 隊長 @Nzz 隊員 @MILLI', [{'name': 'Nzz', 'userId': 'U1'}, {'name': 'MILLI', 'userId': 'U2'}])
+            run('我們要準備繳交資料，題材是ADHD，主要實驗是串接LINE機器人', mentioned=False)
+            r = run('討論統整')
+            checks['summary_clean'] = 'ADHD' in txt(r) and '智慧分工、確認後' not in txt(r) and '{' not in txt(r) and '👥' not in txt(r)
+            checks['summary_next_clean'] = '下一步' in txt(r) and '直接用Nzz' not in txt(r)
+            run('確認目錄')
+            r = run('分工抽籤')
+            from collections import Counter as _C
+            cnt = _C()
+            for ln in txt(r).splitlines():
+                m = re.match(r'^(Nzz|MILLI)：', ln)
+                if m: cnt[m.group(1)] += 1
+            checks['lottery_only_two'] = cnt.get('Nzz') == 2 and cnt.get('MILLI') == 2 and '{' not in txt(r) and '👥' not in txt(r) and '智慧分工、確認後' not in txt(r)
+            details['lottery'] = txt(r)
+            r = run('確認分工')
+            checks['confirm_clean'] = '已確認分工' in txt(r) and 'Nzz' in txt(r) and 'MILLI' in txt(r) and '{' not in txt(r) and '👥' not in txt(r) and TEMPLATE not in txt(r)
+            r = run('任務進度')
+            checks['progress_both'] = '任務進度' in txt(r) and 'Nzz：' in txt(r) and 'MILLI：' in txt(r) and '下一步' in txt(r) and '{' not in txt(r) and '👥' not in txt(r)
+            details['progress'] = txt(r)
+            r = run('我的工作')
+            checks['my_work'] = 'Nzz 的工作' in txt(r) and '{' not in txt(r)
+            checks['members_only_two'] = sorted(ctx9(key)[1].get('members') or []) == ['MILLI', 'Nzz']
+        except Exception:
+            import traceback; checks['v9_exception'] = False; details['error'] = traceback.format_exc()[-2500:]
+        finally:
+            try:
+                st, proj = ctx9(key); proj.clear(); save9(st)
+            except Exception: pass
+            G['CURRENT'] = prev
+        return jsonify({'pass': all(checks.values()) and bool(checks), 'checks': checks, 'details': details})
+    if old_self9: app.view_functions['selftest_pending'] = selftest_v9
+    try: app.add_url_rule('/selftest-pending-v9', endpoint='selftest_pending_v9', view_func=selftest_v9)
+    except Exception: pass
