@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 app = Flask(__name__)
 LINE_TOKEN = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-VERSION = "simple-v22-20261226"
+VERSION = "simple-v23-20261227"
 
 # state[key] = {quiet, msgs:[(name,text)], outline:[], assignment:[]}
 STATE = {}
@@ -171,6 +171,24 @@ def group_member_names(group_id):
         pass
     return names
 
+def is_task_list(text):
+    lines = [l.strip() for l in (text or '').splitlines() if l.strip()]
+    if len(lines) >= 2 and any(l[:1] in '*・-•' for l in lines):
+        return True
+    return bool(re.search(r'(待辦|任務清單)', text or '')) and not re.search(r'[?？嗎呢]$', (text or '').strip())
+
+def explicit_assign(text, mentioned=False):
+    t = (text or '').strip()
+    if is_task_list(t):
+        return False
+    t = re.sub(r'^(@[^ ]+ *)+', '', t).strip()
+    t = re.sub(r'^(請|麻煩|幫我們|幫忙|來)[，, ]*', '', t)
+    if re.match(r'^(智慧分工|抽籤分工|平均分配|隨機分配|分工|抽籤)([：: ，,。！!]|$)', t):
+        return True
+    if mentioned and re.search(r'(分工|抽籤|平均分配|隨機分配)', t) and re.search(r'(幫|請|麻煩|來|一下|吧|嗎|？|?)', t):
+        return True
+    return False
+
 def do_assign(st, lottery, group_id=None):
     members = group_member_names(group_id)
     for n in st.get("members", []):
@@ -179,8 +197,8 @@ def do_assign(st, lottery, group_id=None):
     for n, _ in st["msgs"]:
         if n not in members and n not in ("成員", "圖片"):
             members.append(n)
-    if not members:
-        return "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
+    if len(members) < 2:
+        return "目前只取得一位成員，請其他組員先說一句或直接@組員名字後再分工" if members else "我還不知道群裡有誰，大家先各說一句話，再打「分工」"
     tasks = list(st["outline"]) if st["outline"] else ["製作簡報", "整理資料", "上台報告"]
     order = members[:]
     if lottery:
@@ -215,7 +233,7 @@ def handle(st, name, raw, group_id=None):
         return do_summary(st)
     if "目錄" in core and len(core) <= 10:
         return do_outline(st)
-    if "分工" in text or "平均分配" in text or "一起分" in text:
+    if explicit_assign(text, mentioned):
         return do_assign(st, lottery=("抽籤" in text or "隨機" in text), group_id=group_id)
     if text in ("友善潤詞", "潤詞"):
         return "打「潤詞＋你要改的句子」，例如潤詞 你這樣做很不負責"
@@ -236,7 +254,7 @@ def handle(st, name, raw, group_id=None):
         return out
     if text in ("新增報告人選", "要新增報告人選"):
         members = st.get("members") or []
-        if not members:
+        if len(members) < 2:
             return "先打「分工」，我才知道群裡有誰"
         counts = {m: sum(1 for n, _ in st["assignment"] if n == m) for m in members}
         reporter = min(members, key=lambda m: counts[m])
@@ -270,6 +288,7 @@ def handle(st, name, raw, group_id=None):
                     "・衛生福利部心理健康司ADHD衛教懶人包 https://dep.mohw.gov.tw/DOMHAOH/cp-4067-43337-107.html\n"
                     "・美國國家心理衛生研究院NIMH ADHD說明 https://www.nimh.nih.gov/health/topics/attention-deficit-hyperactivity-disorder-adhd\n"
                     "・共學網站 https://yiwen115.github.io/ai-study-team/")
+        if is_task_list(text):            return None
         prev = st.get("last_qa", "")
         out = gemini("用繁體中文回答，條理清楚但簡潔，不要重述背景，"
                      f"上一題是「{prev}」，這一題是：{text}", 900)
@@ -312,8 +331,39 @@ def models():
 @app.get("/selftest")
 def selftest():
     globals()["LAST_ERR"] = ""
+    saved = globals()["GEMINI_KEY"]
+    globals()["GEMINI_KEY"] = ""
+    def fresh(members=None):
+        return {"quiet": False, "msgs": [], "outline": [], "assignment": [], "members": members or []}
+    shot = chr(10).join(["*最終企劃書", "*簡報", "還需要封面/頁碼/小組分工（貢獻度）"])
+    tests = {}
+    st = fresh(["Nzz"])
+    tests["screenshot_no_reply"] = handle(st, "Nzz", shot) is None and not st["assignment"]
+    tests["todo_with_fengong_no_reply"] = handle(fresh(["甲"]), "甲", "待辦：做封面、整理小組分工表") is None
+    tests["mid_sentence_no_assign"] = handle(fresh(["甲", "乙"]), "甲", "我們晚點再討論小組分工的事") is None
+    st = fresh(["甲", "乙", "丙"])
+    out_assign = handle(st, "甲", "@共學小幫手 分工") or ""
+    counts = [sum(1 for n, _ in st["assignment"] if n == m) for m in ("甲", "乙", "丙")]
+    tests["explicit_mention_balanced_3"] = out_assign.startswith("分工好了") and max(counts) - min(counts) <= 1 and all(c >= 1 for c in counts)
+    tests["command_prefix_assign"] = (handle(fresh(["甲", "乙"]), "甲", "智慧分工") or "").startswith("分工好了")
+    st = fresh(["Nzz"])
+    out_one = handle(st, "Nzz", "@共學小幫手 分工") or ""
+    tests["one_member_not_all_assigned"] = "只取得一位成員" in out_one and not st["assignment"]
+    st = fresh(["甲"])
+    st["quiet"] = True
+    tests["quiet_no_reply"] = handle(st, "甲", "@共學小幫手 分工") is None
+    st = fresh(["甲"])
+    polish = handle(st, "甲", "潤詞 你這樣做很不負責") or ""
+    tests["polish_options"] = all(k in polish for k in ("溫和：", "堅定：", "正式：")) and handle(st, "甲", "選溫和") == "你這樣做很不負責"
+    st = fresh(["甲"])
+    on = handle(st, "甲", "AI問答") or ""
+    qa_on = bool(st.get("qa"))
+    shot_qa = handle(st, "甲", shot)
+    off = handle(st, "甲", "關閉AI問答") or ""
+    tests["qa_toggle"] = qa_on and "AI問答開了" in on and shot_qa is None and not st.get("qa") and "討論模式" in off
+    globals()["GEMINI_KEY"] = saved
     out = gemini("只回兩個字：正常", 50)
-    return jsonify(ok=bool(out), out=out, last_err=LAST_ERR, version=VERSION)
+    return jsonify(ok=all(tests.values()), tests=tests, gemini_ok=bool(out), out=out, last_err=LAST_ERR, version=VERSION)
 
 @app.post("/webhook")
 def webhook():
@@ -373,7 +423,7 @@ def webhook():
                     "分工", "智慧分工", "抽籤分工", "使用說明", "我的工作")
             if (plain and plain not in cmds and len(plain) >= 4
                     and not plain.startswith(("潤詞", "AI問答"))
-                    and not any(k in plain for k in ("統整", "目錄", "分工", "安靜"))
+                    and not explicit_assign(plain, "共學小幫手" in raw)                    and not (len(re.sub(r"[!！?？。．\s]", "", plain)) <= 10 and any(k in plain for k in ("統整", "目錄")))
                     and "共學小幫手" not in plain):
                 st["msgs"].append((name, plain))
                 st["msgs"] = st["msgs"][-80:]
